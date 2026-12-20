@@ -1287,6 +1287,27 @@ bool CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u3
         const bool lhs{CollectPointerSlots(inst->Arg(1), slots, visited)};
         return CollectPointerSlots(inst->Arg(2), slots, visited) && lhs;
     }
+    case IR::Opcode::IAdd32: {
+        // A field past the record's start, added after the phi or select of the record offset:
+        // MHS3's copy kernel reads its destination at c3[i * 32] and its source at
+        // c3[phi(i * 32) + 8].
+        for (size_t arg = 0; arg < 2; ++arg) {
+            if (!inst->Arg(arg ^ 1).IsImmediate() || inst->Arg(arg).IsImmediate()) {
+                continue;
+            }
+            const u32 field{inst->Arg(arg ^ 1).U32()};
+            small_vector<std::pair<u32, u32>, 4> record_slots;
+            const bool complete{CollectPointerSlots(inst->Arg(arg), record_slots, visited)};
+            for (const auto& [first, stride] : record_slots) {
+                const std::pair<u32, u32> slot{first + field, stride};
+                if (std::ranges::find(slots, slot) == slots.end()) {
+                    slots.push_back(slot);
+                }
+            }
+            return complete;
+        }
+        return false;
+    }
     default:
         return false;
     }
