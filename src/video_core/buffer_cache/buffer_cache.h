@@ -2646,6 +2646,24 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
             ? NULL_BINDING
             : StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer,
                                    table_pointer, true);
+    if (native_pointer && !table_pointer && binding.buffer_id == NULL_BUFFER_ID &&
+        cbuf_offset + 8 <= cbufs[cbuf_index].size.Value()) {
+        // Debug: a native pointer slot inside its constant buffer bound nothing. Say what guest
+        // memory holds there, and whether the buffer cache has newer bytes for it.
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 300) {
+            const u64 pointer = gpu_memory->Read<u64>(ssbo_addr);
+            const auto device = gpu_memory->GpuToCpuAddress(ssbo_addr);
+            const bool modified = device && IsRegionGpuModified(*device, 8);
+            LOG_INFO(HW_GPU,
+                     "Null native storage slot {}: c{}[{:#x}] at {:#x} holds {:#x} in guest "
+                     "memory{} (cbuf size {:#x}, grid {})",
+                     ssbo_index, cbuf_index, cbuf_offset, ssbo_addr, pointer,
+                     device ? (modified ? ", GPU-modified in the buffer cache" : "")
+                            : ", unmapped",
+                     cbufs[cbuf_index].size.Value(), launch_desc.grid_dim_x.Value());
+        }
+    }
     const Binding& prev = channel_state->compute_storage_buffers[ssbo_index];
     if (prev.buffer_id && prev.buffer_id != NULL_BUFFER_ID &&
         prev.device_addr == binding.device_addr && prev.size == binding.size &&
