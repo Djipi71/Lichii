@@ -3679,16 +3679,17 @@ bool RasterizerVulkan::SplitRecordDispatch() {
     // dynamic offset, and the storage buffer pass binds the first 16 records' pointers: the
     // copies of the others are lost (up to 296 records a dispatch). Run it as dispatches of 16
     // records each, with c3 moved to their first record: workgroup i of a part is record
-    // first + i. The kernel uses its workgroup index for nothing else.
+    // first + i. A part past 0x800 records moves c4's records into c3, as its workgroups stay
+    // below 0x800. The kernel uses its workgroup index for nothing else.
     static constexpr u64 CopyKernelKey = 0x84bcf29bcefc5e2fULL;
     static constexpr u32 RecordsPerPart = 16;
     static constexpr u32 RecordSize = 32;
     static constexpr u32 RecordBank = 3;
+    static constexpr u32 HighRecordBank = 4;
+    static constexpr u32 HighRecordsFirst = 0x800;
     auto& qmd = kepler_compute->launch_description;
     const u32 records = qmd.grid_dim_x.Value();
-    if (records <= RecordsPerPart || records > 0x800 || qmd.grid_dim_y.Value() != 1 ||
-        qmd.grid_dim_z.Value() != 1 || ((qmd.const_buffer_enable_mask >> RecordBank) & 1) == 0 ||
-        kepler_compute->GetIndirectComputeAddress() || kepler_compute->GetIndirectListSlot()) {
+    if (records <= RecordsPerPart) {
         return false;
     }
     u64 native_key{};
@@ -3696,22 +3697,50 @@ bool RasterizerVulkan::SplitRecordDispatch() {
         native_key != CopyKernelKey) {
         return false;
     }
+    const auto bank_enabled = [&qmd](u32 bank) {
+        return ((qmd.const_buffer_enable_mask >> bank) & 1) != 0;
+    };
+    if (qmd.grid_dim_y.Value() != 1 || qmd.grid_dim_z.Value() != 1 || !bank_enabled(RecordBank) ||
+        (records > HighRecordsFirst && !bank_enabled(HighRecordBank)) ||
+        kepler_compute->GetIndirectComputeAddress() || kepler_compute->GetIndirectListSlot()) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+            LOG_WARNING(HW_GPU,
+                        "Copy kernel dispatch of {}x{}x{} records (cbufs {:#x}) is not split: "
+                        "records past the first 16 are not copied",
+                        records, qmd.grid_dim_y.Value(), qmd.grid_dim_z.Value(),
+                        qmd.const_buffer_enable_mask.Value());
+        }
+        return false;
+    }
     auto& cbuf = qmd.const_buffer_config[RecordBank];
-    const GPUVAddr base = cbuf.Address();
-    const u32 size = cbuf.size.Value();
     const auto saved = qmd;
     splitting_record_dispatch = true;
     SCOPE_EXIT {
         qmd = saved;
         splitting_record_dispatch = false;
     };
-    for (u32 first = 0; first < records && first * RecordSize < size; first += RecordsPerPart) {
-        const GPUVAddr address = base + first * RecordSize;
+    for (u32 first = 0; first < records;) {
+        const bool high = first >= HighRecordsFirst;
+        const auto& bank = saved.const_buffer_config[high ? HighRecordBank : RecordBank];
+        const u32 index = high ? first - HighRecordsFirst : first;
+        const u32 bank_size = bank.size.Value();
+        if (index * RecordSize >= bank_size) {
+            if (high) {
+                break;
+            }
+            first = HighRecordsFirst;
+            continue;
+        }
+        const u32 bank_end = high ? records : (std::min)(records, HighRecordsFirst);
+        const u32 count = (std::min)(RecordsPerPart, bank_end - first);
+        const GPUVAddr address = bank.Address() + index * RecordSize;
         cbuf.address_low = static_cast<u32>(address);
         cbuf.address_high.Assign(static_cast<u32>(address >> 32));
-        cbuf.size.Assign(size - first * RecordSize);
-        qmd.grid_dim_x.Assign(std::min(RecordsPerPart, records - first));
+        cbuf.size.Assign(bank_size - index * RecordSize);
+        qmd.grid_dim_x.Assign(count);
         DispatchCompute();
+        first += count;
     }
     return true;
 }
