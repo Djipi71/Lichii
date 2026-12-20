@@ -30,6 +30,7 @@
 #include "common/memory_detect.h"
 #include "common/scope_exit.h"
 #include "video_core/gpu.h"
+#include "video_core/nx2_write_watch.h"
 #include "video_core/gpu_split.h"
 #include "common/settings.h"
 #include "common/dkb_frame_trace.h"
@@ -6169,6 +6170,8 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
                                      RelaxedOptions options) {
     const StutterTrace::SiteScope site{StutterTrace::Site::ImageCreate};
     std::optional<DAddr> cpu_addr = ImageCpuAddress(gpu_addr, CalculateGuestSizeInBytes(info));
+    WriteWatch::NoteImage(gpu_addr, cpu_addr.value_or(0), !cpu_addr, static_cast<u32>(info.format),
+                          info.size.width, info.size.height, CalculateGuestSizeInBytes(info));
     if (!cpu_addr) {
         const DAddr fake_addr = ~(1ULL << 40ULL) + virtual_invalid_space;
         virtual_invalid_space += Common::AlignUp(CalculateGuestSizeInBytes(info), 32);
@@ -7953,6 +7956,7 @@ void TextureCache<P>::RemoveFramebuffers(std::span<const ImageViewId> removed_vi
 
 template <class P>
 void TextureCache<P>::MarkModification(ImageBase& image) noexcept {
+    WriteWatch::Note("image (render/storage/blit)", image.gpu_addr, image.guest_size_bytes);
     const bool was_modified = True(image.flags & ImageFlagBits::GpuModified);
     image.flags |= ImageFlagBits::GpuModified;
     const u64 previous_tick = image.modification_tick;

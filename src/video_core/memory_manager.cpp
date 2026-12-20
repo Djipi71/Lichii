@@ -19,6 +19,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "memory_manager.h"
 #include "video_core/gpu_split.h"
+#include "video_core/nx2_write_watch.h"
 #include "video_core/guest_memory.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_perf.h"
@@ -865,6 +866,7 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
     // Give Switch 2 sparse pages the write lands on their memory first, or have them keep it until
     // they get some (otherwise it is dropped).
     Tegra::Nx2BackSparseWrite(gpu_dest_addr, size, src_buffer);
+    VideoCommon::WriteWatch::Note("memory write (engine/CPU path)", gpu_dest_addr, size);
     auto& split = VideoCommon::GpuSplit::Get();
     split.GuardStreamWrite(gpu_dest_addr, size);
     const bool check_downloads = VideoCore::g_read_downloads.load(std::memory_order_relaxed) != 0;
@@ -943,6 +945,7 @@ void MemoryManager::WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buf
 
 void MemoryManager::WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, std::size_t count) {
     const std::size_t size = count * sizeof(u32);
+    VideoCommon::WriteWatch::Note("word write", gpu_dest_addr, size);
     // Words on Switch 2 sparse memory go one at a time, as Nx2BackSparseWrite saw them.
     if (gpu_dest_addr + size > Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) &&
         gpu_dest_addr < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed)) {
@@ -1273,6 +1276,7 @@ void MemoryManager::InvalidateRegion(GPUVAddr gpu_addr, size_t size,
 
 void MemoryManager::CopyBlock(GPUVAddr gpu_dest_addr, GPUVAddr gpu_src_addr, std::size_t size,
                               VideoCommon::CacheType which) {
+    VideoCommon::WriteWatch::Note("copy block", gpu_dest_addr, size);
     Tegra::Memory::GpuGuestMemoryScoped<u8, GuestMemoryFlags::SafeReadWrite> data(
         *this, gpu_src_addr, size);
     data.SetAddressAndSize(gpu_dest_addr, size);

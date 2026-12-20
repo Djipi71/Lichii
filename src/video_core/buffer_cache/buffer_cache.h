@@ -6,6 +6,7 @@
 #pragma once
 
 #include "video_core/buffer_cache/uniform_cache_history.h"
+#include "video_core/nx2_write_watch.h"
 
 #include <algorithm>
 #include <atomic>
@@ -4717,6 +4718,7 @@ void BufferCache<P>::UpdateComputeTextureBuffers() {
 
 template <class P>
 void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u32 size, bool needs_sync) {
+    WriteWatch::Note("buffer (storage/feedback)", device_addr, size, true);
     if constexpr (!IS_OPENGL) {
         if (needs_sync) {
             Buffer& buffer = slot_buffers[buffer_id];
