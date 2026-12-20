@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdlib>
 #include <cstring>
@@ -140,22 +141,41 @@ void MaxwellDMA::CallMultiMethod(Core::System& system, u32 method, const u32* ba
 
 void MaxwellDMA::Launch() {
     LOG_TRACE(Render_OpenGL, "DMA copy {:#x} -> {:#x}", static_cast<GPUVAddr>(regs.offset_in), GPUVAddr(regs.offset_out));
-    // EDEN_NX2_TRACE_DST=<hex>: also log copies writing within 32 MiB above that GPU address.
+    // EDEN_NX2_TRACE_DST=<hex>: also log copies writing within EDEN_NX2_TRACE_DST_SPAN (hex,
+    // 32 MiB by default) above that GPU address, the first EDEN_NX2_TRACE_DST_MAX (40) of them,
+    // with whether the source's first bytes in guest memory are all zero.
     static const u64 trace_destination = [] {
         const char* value = std::getenv("EDEN_NX2_TRACE_DST");
         return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;
     }();
+    static const u64 trace_span = [] {
+        const char* value = std::getenv("EDEN_NX2_TRACE_DST_SPAN");
+        return value != nullptr ? std::strtoull(value, nullptr, 16) : (32ULL << 20);
+    }();
+    static const u32 trace_max = [] {
+        const char* value = std::getenv("EDEN_NX2_TRACE_DST_MAX");
+        return value != nullptr ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 40U;
+    }();
     if (trace_destination != 0 && GPUVAddr(regs.offset_out) >= trace_destination &&
-        GPUVAddr(regs.offset_out) < trace_destination + (32ULL << 20)) {
+        GPUVAddr(regs.offset_out) < trace_destination + trace_span) {
         static u32 traced_destination{};
-        if (traced_destination++ < 40) {
+        if (traced_destination++ < trace_max) {
+            std::array<u8, 64> head{};
+            memory_manager.ReadBlockUnsafe(static_cast<GPUVAddr>(regs.offset_in), head.data(),
+                                           head.size());
+            const bool zero = std::ranges::all_of(head, [](u8 b) { return b == 0; });
             LOG_INFO(HW_GPU,
                      "nx2 DMA to traced dst: {:#x} -> {:#x} lines={} length={} pitch in={:#x} "
-                     "out={:#x} launch={:#x} src_layout={} dst_layout={}",
+                     "out={:#x} launch={:#x} src_layout={} dst_layout={} multi_line={} "
+                     "src_kind={:#x} dst_kind={:#x} src_head={}",
                      static_cast<GPUVAddr>(regs.offset_in), GPUVAddr(regs.offset_out),
                      regs.line_count, regs.line_length_in, regs.pitch_in, regs.pitch_out,
                      regs.reg_array[0xc0], regs.launch_dma.src_memory_layout.Value() == LaunchDMA::MemoryLayout::PITCH ? "pitch" : "block",
-                     regs.launch_dma.dst_memory_layout.Value() == LaunchDMA::MemoryLayout::PITCH ? "pitch" : "block");
+                     regs.launch_dma.dst_memory_layout.Value() == LaunchDMA::MemoryLayout::PITCH ? "pitch" : "block",
+                     regs.launch_dma.multi_line_enable.Value(),
+                     static_cast<u32>(memory_manager.GetPageKind(regs.offset_in)),
+                     static_cast<u32>(memory_manager.GetPageKind(regs.offset_out)),
+                     zero ? "zero" : "data");
         }
     }
     if (static const bool trace = std::getenv("EDEN_NX2_RT_TRACE") != nullptr; trace) {
