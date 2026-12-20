@@ -1085,7 +1085,9 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 negated_cbuf_addend) {
                 // Bit 63 negates the constant buffer addend (bit 62 would be its absolute value).
                 // A zero product with a negated addend also takes this path: 0 * 0 - c.
-                if ((insn.words[2] & ~0x2ffU) != 0x078e0000 || (opcode == 0x624 && insn.Bits(62, 1)))
+                // Bit 91 on the constant buffer form: the addend is cx[URa][offset] (operand()).
+                const u32 mode = insn.words[2] & ~(0x2ffU | (opcode == 0x624 ? 0x08000000U : 0U));
+                if (mode != 0x078e0000 || (opcode == 0x624 && insn.Bits(62, 1)))
                     return fail(index, "native multiply wide addend mode");
                 const u32 a = operand(0, false), b = operand(1, false);
                 u32 c = operand(2, false);
@@ -1397,14 +1399,24 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                  (u64{insn.Bits(64, 8)} << 20) | (u64{maxwell} << 28));
             break;
         }
-        case 0xf6c: {
-            const u32 handle = uniform_register(insn.Bits(40, 6));
-            const u32 coordinates = insn.Bits(24, 8), derivatives = insn.Bits(32, 8);
+        case 0xf6c: case 0x36d: {
+            // 0xf6c: TXD with the handle in a uniform register (bits 40-45). 0x36d, TXD.B: the
+            // handle in Ra, the coordinates after it (Monster Hunter Stories 3's characters), as
+            // Maxwell's bindless TXD takes them.
+            const bool register_handle = opcode == 0x36d;
+            const u32 handle = register_handle ? insn.Bits(24, 8) : uniform_register(insn.Bits(40, 6));
+            const u32 coordinates = insn.Bits(24, 8) + (register_handle ? 1U : 0U);
+            const u32 derivatives = insn.Bits(32, 8);
             const u32 dimension = insn.Bits(61, 3), second_dest = insn.Bits(64, 8);
             const u32 mask = insn.Bits(72, 4), channels = static_cast<u32>(std::popcount(mask));
-            const u32 register_limit = high_uniform_base;
-            if ((dimension != 1 && dimension != 5) || insn.Bits(46, 15) ||
-                (insn.words[2] & ~0x04000fffU) != 0x081e0000U || mask == 0 ||
+            const u32 register_limit =
+                register_handle && !uses_uniform_bank ? 246U : high_uniform_base;
+            if ((dimension != 1 && dimension != 5) ||
+                (register_handle ? insn.Bits(40, 19) || !insn.Bits(59, 1) || insn.Bits(60, 1) ||
+                                       handle >= register_limit
+                                 : insn.Bits(46, 15) != 0) ||
+                (insn.words[2] & ~0x04000fffU) != (register_handle ? 0x001e0000U : 0x081e0000U) ||
+                mask == 0 ||
                 (insn.words[3] & 0xc00001ffU) || handle == ~0U || handle == 255 ||
                 coordinates + (dimension == 5 ? 3U : 2U) > register_limit ||
                 derivatives + 4 > register_limit ||
@@ -1413,7 +1425,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                     (second_dest + channels - 2 > register_limit || (channels == 4 && (second_dest & 1)) ||
                      (second_dest < dest + 2 && dest < second_dest + channels - 2))
                               : second_dest != 255))
-                return fail(index, "native uniform gradient texture mode");
+                return fail(index, register_handle ? "native bindless gradient texture mode"
+                                                   : "native uniform gradient texture mode");
             emit(0x5c98000000000000ULL | predicate | 248 | (u64{15} << 39) | (u64{handle} << 20));
             for (u32 i = 0; i < (dimension == 5 ? 3U : 2U); ++i)
                 emit(0x5c98000000000000ULL | predicate | (249 + i) | (u64{15} << 39) |
