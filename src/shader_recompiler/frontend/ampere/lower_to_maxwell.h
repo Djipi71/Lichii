@@ -513,6 +513,29 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         const auto mov_imm = [&](u32 reg, u32 value) {
             emit(0x0100000000000000ULL | predicate | reg | (u64{15} << 12) | (u64{value} << 20));
         };
+        // cx[URa][offset] (bit 91, URa in bits 32-37): a bindless constant buffer. The uniform
+        // pair holds the buffer's address >> 4 in bits 0-44 and its size >> 4 in bits 45-63 (Mesa
+        // NVK's bindless cbuf descriptor). The address goes to R246:R247 and the read becomes a
+        // global load at the offset (Monster Hunter Stories 3's character shaders read their
+        // materials this way).
+        const auto bindless_cbuf = [&]() -> bool {
+            const u32 pair = insn.Bits(32, 6);
+            if ((pair & 1) || pair >= 62) return false;
+            const u32 low = uniform_register(pair), high = uniform_register(pair + 1);
+            if (low == ~0U || high == ~0U || low >= 246 || high >= 246) return false;
+            emit(0x3848000000000000ULL | predicate | 247 | (u64{high} << 8) | (u64{4} << 20));     // SHL R247, hi, 4
+            emit(0x0400000000000000ULL | predicate | 247 | (u64{247} << 8) | (u64{0x1fff0} << 20)); // LOP32I.AND
+            emit(0x3828000000000000ULL | predicate | 246 | (u64{low} << 8) | (u64{28} << 20));     // SHR.U32 R246, lo, 28
+            emit(0x5c40000000000000ULL | predicate | 247 | (u64{247} << 8) | (u64{246} << 20) |
+                 (u64{1} << 41) | (u64{7} << 48));                                                  // LOP.OR R247, R247, R246
+            emit(0x3848000000000000ULL | predicate | 246 | (u64{low} << 8) | (u64{4} << 20));     // SHL R246, lo, 4
+            return true;
+        };
+        // LDG.E Rd, [R246.64 + offset] of 32 (width 4) or 64 (width 5) bits.
+        const auto bindless_cbuf_load = [&](u32 target, u32 width) {
+            emit(0xeed0000000000000ULL | predicate | target | (u64{246} << 8) |
+                 (u64{insn.Bits(38, 16)} << 20) | (u64{1} << 45) | (u64{width} << 48));
+        };
         const auto materialize = [&](u32 kind, u32 reg, u32 scratch, bool absolute, bool negate) -> u32 {
             if (kind == 3) {
                 const u32 mapped = uniform_register(reg);
@@ -522,8 +545,13 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 mov_imm(scratch, insn.words[1]);
                 reg = scratch;
             } else if (kind == 2) {
-                if (!valid_cbuf()) { operand_error = "native constant buffer address"; return 255; }
-                emit(0x4c98000000000000ULL | predicate | scratch | (u64{15} << 39) | cbuf());
+                if (insn.Bits(91, 1)) {
+                    if (!bindless_cbuf()) { operand_error = "native bindless constant buffer"; return 255; }
+                    bindless_cbuf_load(scratch, 4);
+                } else {
+                    if (!valid_cbuf()) { operand_error = "native constant buffer address"; return 255; }
+                    emit(0x4c98000000000000ULL | predicate | scratch | (u64{15} << 39) | cbuf());
+                }
                 reg = scratch;
             }
             if (absolute || negate) {
@@ -1265,6 +1293,14 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 alignment = width < 4 ? 1U << (width / 2) : 4U;
             const u32 target = uniform_register(uniform_dest);
             const u32 index_target = opcode == 0xabb ? uniform_register(index_reg) : 255U;
+            if (opcode == 0xab9 && insn.Bits(91, 1)) { // ULDC URd, cx[URa][offset]
+                if (target == ~0U || target == 255 || (width != 4 && width != 5) ||
+                    (width == 5 && ((uniform_dest & 1) || uniform_register(uniform_dest + 1) != target + 1)) ||
+                    (insn.words[2] & ~0xe00U) != 0x08000000U || !bindless_cbuf())
+                    return fail(index, "native bindless uniform constant load mode");
+                bindless_cbuf_load(target, width);
+                break;
+            }
             if (target == ~0U || target == 255 || (!subword_load && width != 4 && width != 5) ||
                 (opcode == 0xab9 && subword_load && offset >= 0x8000) ||
                 (width == 5 && ((uniform_dest & 1) || uniform_register(uniform_dest + 1) != target + 1)) ||
@@ -3412,8 +3448,14 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 restore_predicate();
                 break;
             }
-            if (lane_mask != 15 || (insn.Bits(76, 16) & ~(opcode == 0xc02 ? 0x8000U : 0U)))
+            if (lane_mask != 15 ||
+                (insn.Bits(76, 16) & ~(opcode == 0xc02 || opcode == 0xa02 ? 0x8000U : 0U)))
                 return fail(index, "native MOV modifiers");
+            if (opcode == 0xa02 && insn.Bits(91, 1)) { // MOV Rd, cx[URa][offset]
+                if (insn.Bits(62, 2) || !bindless_cbuf()) return fail(index, "native MOV bindless constant buffer");
+                bindless_cbuf_load(static_cast<u32>(dest), 4);
+                break;
+            }
             if (opcode == 0x802) {
                 result.instructions.push_back(base(0x0100000000000000ULL) | (u64{15} << 12) |
                     (u64{insn.words[1]} << 20));
