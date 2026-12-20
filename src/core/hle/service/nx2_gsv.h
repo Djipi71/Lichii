@@ -3937,6 +3937,7 @@ private:
             m_clock.Reset();
             m_stream_start.reset();
             m_last_decoded_pts.reset();
+            m_ready->fed.store(false, std::memory_order_relaxed);
         }
         if (!m_worker.joinable()) {
             m_worker = std::thread{[this] { DecodeLoop(); }};
@@ -3949,7 +3950,8 @@ private:
         if (m_event == nullptr) {
             m_event = m_context.CreateEvent(fmt::format("{}:Ready", GetServiceName()));
             // The client attaches it auto-clearing, so one signal is consumed by the first wait:
-            // while the input queue has room, re-signal every 4 ms; a spurious wake only makes it
+            // while the input queue has room, re-signal every 4 ms (every 16 ms until the client
+            // first submits input, see Nx2VideoReadyState::Tick); a spurious wake only makes it
             // check again.
             {
                 std::scoped_lock lk{m_ready->mutex};
@@ -3959,7 +3961,7 @@ private:
                 "nx2:vdec ready",
                 [ready = m_ready, &kernel = system.Kernel()](
                     s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
-                    ready->Signal(kernel);
+                    ready->Tick(kernel);
                     return std::nullopt;
                 });
             constexpr std::chrono::nanoseconds ReadyInterval{std::chrono::milliseconds{4}};
@@ -4120,6 +4122,7 @@ private:
             m_stream_ended = false;
             m_end_queued |= end;
             m_ready->room.store(!m_end_queued && m_inputs.HasRoom(), std::memory_order_relaxed);
+            m_ready->fed.store(true, std::memory_order_relaxed);
             if (Nx2VideoTraceEnabled()) {
                 LOG_INFO(Service,
                          "nx2:vdec trace submit syncpoint={} input={} bytes={} pts={} eos={} queued={}",
@@ -4157,6 +4160,7 @@ private:
             m_stream_start.reset();
             m_last_decoded_pts.reset();
             m_ready->room.store(true, std::memory_order_relaxed);
+            m_ready->fed.store(false, std::memory_order_relaxed);
             // Only Stop: Bananza flushes (8) after its movies end and treats every completed
             // fence as a frame to acquire.
             if (ctx.GetCommand() == 207) {
