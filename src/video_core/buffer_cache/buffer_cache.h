@@ -2623,7 +2623,13 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
 
     const auto& launch_desc = kepler_compute->launch_description;
     if (((launch_desc.const_buffer_enable_mask >> cbuf_index) & 1) == 0) {
-        LOG_WARNING(HW_GPU, "Skipped binding SSBO: cbuf index {} is not enabled", cbuf_index);
+        // Once per constant buffer: Monster Hunter Stories 3's copy kernel has pointer slots in
+        // c4 that most of its dispatches leave disabled, and logging each one filled the log.
+        static std::array<std::atomic<bool>, 32> logged{};
+        if (cbuf_index < logged.size() && !logged[cbuf_index].exchange(true)) {
+            LOG_WARNING(HW_GPU, "Skipped binding SSBO: cbuf index {} is not enabled (logged once)",
+                        cbuf_index);
+        }
         return;
     }
     ASSERT(((launch_desc.const_buffer_enable_mask >> cbuf_index) & 1) != 0);
