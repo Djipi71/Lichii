@@ -3672,6 +3672,50 @@ struct RasterizerVulkan::UnlentDispatch {
     }
 };
 
+bool RasterizerVulkan::SplitRecordDispatch() {
+    // Monster Hunter Stories 3 copies and fills buffers (its UI vertices and indices among them)
+    // with a kernel whose workgroup i reads a 32-byte {destination, source, size, kind} record at
+    // c3[i * 32], or at c4[(i - 0x800) * 32] past 0x800 records. Its pointers are read at a
+    // dynamic offset, and the storage buffer pass binds the first 16 records' pointers: the
+    // copies of the others are lost (up to 296 records a dispatch). Run it as dispatches of 16
+    // records each, with c3 moved to their first record: workgroup i of a part is record
+    // first + i. The kernel uses its workgroup index for nothing else.
+    static constexpr u64 CopyKernelKey = 0x84bcf29bcefc5e2fULL;
+    static constexpr u32 RecordsPerPart = 16;
+    static constexpr u32 RecordSize = 32;
+    static constexpr u32 RecordBank = 3;
+    auto& qmd = kepler_compute->launch_description;
+    const u32 records = qmd.grid_dim_x.Value();
+    if (records <= RecordsPerPart || records > 0x800 || qmd.grid_dim_y.Value() != 1 ||
+        qmd.grid_dim_z.Value() != 1 || ((qmd.const_buffer_enable_mask >> RecordBank) & 1) == 0 ||
+        kepler_compute->GetIndirectComputeAddress() || kepler_compute->GetIndirectListSlot()) {
+        return false;
+    }
+    u64 native_key{};
+    if (pipeline_cache.CurrentComputePipeline(native_key) == nullptr ||
+        native_key != CopyKernelKey) {
+        return false;
+    }
+    auto& cbuf = qmd.const_buffer_config[RecordBank];
+    const GPUVAddr base = cbuf.Address();
+    const u32 size = cbuf.size.Value();
+    const auto saved = qmd;
+    splitting_record_dispatch = true;
+    SCOPE_EXIT {
+        qmd = saved;
+        splitting_record_dispatch = false;
+    };
+    for (u32 first = 0; first < records && first * RecordSize < size; first += RecordsPerPart) {
+        const GPUVAddr address = base + first * RecordSize;
+        cbuf.address_low = static_cast<u32>(address);
+        cbuf.address_high.Assign(static_cast<u32>(address >> 32));
+        cbuf.size.Assign(size - first * RecordSize);
+        qmd.grid_dim_x.Assign(std::min(RecordsPerPart, records - first));
+        DispatchCompute();
+    }
+    return true;
+}
+
 bool RasterizerVulkan::TryUnlendDispatch() {
     using Lent = VideoCommon::GpuSplit::DispatchLent;
     namespace Profile = VideoCommon::Nx2Profile;
@@ -3988,6 +4032,9 @@ void RasterizerVulkan::DispatchCompute() {
             return;
         }
         VideoCommon::GpuSplit::Get().LendRender([&] { DispatchCompute(); });
+        return;
+    }
+    if (!splitting_record_dispatch && SplitRecordDispatch()) {
         return;
     }
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::Compute};
