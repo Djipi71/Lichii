@@ -85,7 +85,10 @@ u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_mem
                                                          storage_alignment)};
                    return base != 0 ? gpu_memory.template Read<u32>(base + offset) : 0U;
                },
-               element)
+               element,
+               [&](u64 address) -> u32 {
+                   return address != 0 ? gpu_memory.template Read<u32>(address) : 0U;
+               })
         .value_or(0U);
 }
 
@@ -133,9 +136,15 @@ void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_m
         return bases[binding] != 0 ? gpu_memory.template Read<u32>(bases[binding] + offset) : 0U;
     };
     for (u32 element = 0; element < count; ++element) {
-        output(element, Shader::EvaluateHandleProgram(info.handle_programs[program], read_cbuf,
-                                                      read_storage, element)
-                            .value_or(0U));
+        output(element,
+               Shader::EvaluateHandleProgram(info.handle_programs[program], read_cbuf,
+                                             read_storage, element,
+                                             [&](u64 address) -> u32 {
+                                                 return address != 0
+                                                            ? gpu_memory.template Read<u32>(address)
+                                                            : 0U;
+                                             })
+                   .value_or(0U));
     }
 }
 
@@ -154,7 +163,8 @@ u32 EvaluateTextureHandleCached(const Shader::Info& info, u32 program, CbufAddre
                    const GPUVAddr base{storage_base(binding)};
                    return base != 0 ? read_u32(base + offset) : 0U;
                },
-               element)
+               element,
+               [&](u64 address) -> u32 { return address != 0 ? read_u32(address) : 0U; })
         .value_or(0U);
 }
 
@@ -196,9 +206,11 @@ void EvaluateTextureHandlesCached(const Shader::Info& info, u32 program, CbufAdd
         return bases[binding] != 0 ? read_u32(bases[binding] + offset) : 0U;
     };
     for (u32 element = 0; element < count; ++element) {
-        output(element, Shader::EvaluateHandleProgram(info.handle_programs[program], read_cbuf,
-                                                      read_storage, element)
-                            .value_or(0U));
+        output(element,
+               Shader::EvaluateHandleProgram(
+                   info.handle_programs[program], read_cbuf, read_storage, element,
+                   [&](u64 address) -> u32 { return address != 0 ? read_u32(address) : 0U; })
+                   .value_or(0U));
     }
 }
 
