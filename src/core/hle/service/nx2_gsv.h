@@ -1140,14 +1140,18 @@ private:
         return process != nullptr && process->GetProgramId() == 0x040019A01E2F2001ULL;
     }
 
-    // EDEN_NX2_LAZY_TILE_MAPS=1: 216 maps into GPU-only regions backed as they are written are
-    // applied for every title (Monster Hunter Stories 3's title logo atlas is mapped that way).
-    static bool ForcesLazyTileMaps() {
+    // Every 216 map into a GPU-only region backed as it is written is applied, whatever its
+    // kind, size or cacheability. Monster Hunter Stories 3 maps its title logo atlas and its UI
+    // and movie text textures into such regions from its own memory: left out, they read zero
+    // (or what an earlier image there left). EDEN_NX2_LAZY_TILE_MAPS=1 does it for every title.
+    bool ForcesLazyTileMaps() const {
         static const bool force = [] {
             const char* value = std::getenv("EDEN_NX2_LAZY_TILE_MAPS");
             return value != nullptr && value[0] == '1';
         }();
-        return force;
+        const auto* const process = system.ApplicationProcess();
+        return force ||
+               (process != nullptr && process->GetProgramId() == 0x0400D1E0237CC000ULL);
     }
 
     static bool LazyGpuOnlyRegions() {
