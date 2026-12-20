@@ -1140,6 +1140,16 @@ private:
         return process != nullptr && process->GetProgramId() == 0x040019A01E2F2001ULL;
     }
 
+    // EDEN_NX2_LAZY_TILE_MAPS=1: 216 maps into GPU-only regions backed as they are written are
+    // applied for every title (Monster Hunter Stories 3's title logo atlas is mapped that way).
+    static bool ForcesLazyTileMaps() {
+        static const bool force = [] {
+            const char* value = std::getenv("EDEN_NX2_LAZY_TILE_MAPS");
+            return value != nullptr && value[0] == '1';
+        }();
+        return force;
+    }
+
     static bool LazyGpuOnlyRegions() {
         static const bool lazy = [] {
             const char* value = std::getenv("EDEN_NX2_GPU_ONLY_LAZY");
@@ -1335,6 +1345,7 @@ private:
     u64 m_tile_maps{};
     u64 m_tile_unmaps{};
     u64 m_tile_kept{}; ///< Maps into GPU-only regions that keep their own memory, left out
+    u64 m_lazy_kept_logged{}; ///< Debug: left-out maps into lazy GPU-only regions logged
     u64 m_destroy_leftovers{}; ///< GPU ranges 102 unmapped besides the memory's own address
     u64 m_tile_bytes{}; ///< Sparse region pages a tile maps right now
 
@@ -1461,10 +1472,18 @@ private:
         }
         ++m_tile_maps;
         const bool is_lazy_gpu_only = m_sparse_regions.contains(region);
-        if (is_lazy_gpu_only &&
+        if (is_lazy_gpu_only && !ForcesLazyTileMaps() &&
             (!MapsTilesInGpuOnlyRegions() || request.cacheable == 0 ||
              request.kind != request.fallback_kind || size > Tegra::Nx2SparseTileSize)) {
             ++m_tile_kept;
+            // Debug: what the game maps into a region kept lazy, and is left out.
+            if (++m_lazy_kept_logged <= 400) {
+                LOG_INFO(Service,
+                         "nx2:gpu 216 left out: [{:#x}, +{:#x}] in lazy region {:#x} -> memory {} "
+                         "offset {:#x} cacheable {} kind {:#x} fallback {:#x}",
+                         gpu_address, size, region, request.memory_handle, request.offset,
+                         request.cacheable, request.kind, request.fallback_kind);
+            }
             return;
         }
         if (!is_lazy_gpu_only && m_shared_regions.contains(region)) {
