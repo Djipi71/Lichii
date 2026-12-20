@@ -635,6 +635,38 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             emit(0x5c40000000000000ULL | predicate | target | (u64{250} << 8) |
                  (u64{251} << 20) | (u64{1} << 41) | (u64{7} << 48));
         };
+        // A bindless constant buffer source (cx[URa][offset], bit 91) of FMUL, FADD, FFMA or F2I:
+        // read it into R246 and lower the register form. On the constant buffer forms (0xa..) it
+        // is the second source; on FFMA's 0x623 the third, the second register in bits 64-71.
+        if (insn.Bits(91, 1) && (opcode == 0xa20 || opcode == 0xa21 || opcode == 0x621 ||
+                                 opcode == 0xa23 || opcode == 0x623 || opcode == 0xb05)) {
+            if (!bindless_cbuf()) return fail(index, "native bindless constant buffer source");
+            bindless_cbuf_load(246, 4);
+            const auto set_bits = [&](u32 first, u32 count, u32 value) {
+                for (u32 bit = 0; bit < count; ++bit) {
+                    const u32 at = first + bit;
+                    insn.words[at / 32] = (insn.words[at / 32] & ~(1U << (at % 32))) |
+                                          (((value >> bit) & 1U) << (at % 32));
+                }
+            };
+            if (opcode == 0x623) {
+                // FFMA Rd, Ra, Rb, c[..]: Rb and its |x|/-x (74-75) move to 32-39 and 62-63,
+                // c[..]'s (62-63) go with R246 to 64-71 and 74-75.
+                const u32 b = insn.Bits(64, 8), b_mods = insn.Bits(74, 2), c_mods = insn.Bits(62, 2);
+                set_bits(32, 32, 0);
+                set_bits(32, 8, b);
+                set_bits(62, 2, b_mods);
+                set_bits(64, 8, 246);
+                set_bits(74, 2, c_mods);
+            } else {
+                // The source's |x|/-x (62-63) stay where the register form has them.
+                set_bits(32, 30, 0);
+                set_bits(32, 8, 246);
+            }
+            set_bits(91, 1, 0);
+            set_bits(9, 3, 1);
+            opcode = (opcode & 0x1ffU) | 0x200U;
+        }
         switch (opcode) {
         case 0x22b: { // DFMA with register operands and no absolute modifiers.
             const u32 a = insn.Bits(24, 8), b = insn.Bits(32, 8), c = insn.Bits(64, 8);
