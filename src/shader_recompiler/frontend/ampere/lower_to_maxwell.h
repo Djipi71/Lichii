@@ -136,7 +136,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         case 0x225: case 0x625: case 0x825:
         case 0xa28: case 0x228: case 0x22b: case 0xa2b: case 0x62b: case 0x229: case 0x629:
             return 2;
-        case 0x21a:
+        case 0x21a: case 0x21b:
             return instruction.Bits(16, 8) == 255 ? 0U : 1U;
         case 0x310: case 0x312:
             return instruction.Bits(75, 2) == 3 ? 2U : 1U;
@@ -1549,10 +1549,14 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 logical = insn.words[2] == 0x4000 ? 1U : insn.words[2] == 0x8000 ? 2U : bitwise_and ? 3U : 0U;
             if (target == ~0U || target == 255 || insn.words[1] ||
                 (insn.words[2] != 0xc000 && !maximum && !minimum && !logical) ||
-                (signed_order && !maximum && !minimum) || native_predicate != 7)
+                (signed_order && !maximum && !minimum))
                 return fail(index, "native warp sum mode");
-            emit(0x50d8000000070000ULL | 250 | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
-            mov_imm(target, minimum || bitwise_and ? ~0U : 0U);
+            // A predicated REDUX (Monster Hunter Stories 3: @!P0 REDUX.MIN) reduces over the
+            // lanes whose predicate holds: the ballot takes it as its input, and the uniform
+            // result is written to every lane, as the warp shares the uniform register.
+            emit(0x50d8000000070000ULL | 250 | (u64{native_predicate & 7} << 39) |
+                 (u64{native_predicate >> 3} << 42) | (u64{7} << 45) | (u64{1} << 48));
+            emit(0x010000000007f000ULL | target | (u64{minimum || bitwise_and ? ~0U : 0U} << 20));
             for (u32 lane = 0; lane < 32; ++lane) {
                 emit(0xef10000000070000ULL | 251 | (u64{source} << 8) | (u64{lane} << 20) |
                     (u64{1} << 28) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
@@ -2844,8 +2848,10 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                            dest + 2 > register_limit || second_dest + 2 > register_limit ||
                            (second_dest < dest + 2 && dest < second_dest + 2) ||
                            (insn.words[3] & 0xc00001ffU))) ||
-                (half && (bindless || offsets || !insn.Bits(60, 1) || insn.Bits(80, 1) ||
-                          insn.Bits(91, 1) ||
+                // A bindless half gather (bit 91 set for its uniform handle) packs its taps as the
+                // bound one does: Monster Hunter Stories 3's compute shaders.
+                (half && ((bindless && array) || offsets || !insn.Bits(60, 1) || insn.Bits(80, 1) ||
+                          (!bindless && insn.Bits(91, 1)) ||
                           (source_b != 255 && source_b >= register_limit) ||
                           dest >= register_limit ||
                           // Up to two taps pack into dest alone (mask 3 with no second register).
@@ -3537,6 +3543,21 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             emit(0x3848000000000000ULL | predicate | 250 | (u64{250} << 8) | (u64{8} << 20));
             emit(base(0x5c00000000000000ULL) | (u64{insn.Bits(24, 8)} << 8) | (u64{250} << 20) |
                  (u64{insn.Bits(73, 1)} << 48));
+            break;
+        }
+        case 0x21b: { // BMSK[.W] Rd, Ra, Rb: Rb ones from bit Ra, as ~(~0 << Rb) << Ra.
+            // Maxwell SHL clamps a shift of 32 or more to a zero result, which is BMSK's clamp;
+            // .W (bit 75) takes both amounts modulo 32, as SHL.W (Monster Hunter Stories 3).
+            if ((insn.words[2] & ~0x800U) || (insn.words[1] & ~0xffU) || (insn.words[3] & 0xc00001ffU))
+                return fail(index, "native register bit mask mode");
+            if (dest == 255) break;
+            const u64 wrap = u64{insn.Bits(75, 1)} << 39;
+            mov_imm(250, ~0U);
+            emit(0x5c48000000000000ULL | predicate | 250 | (u64{250} << 8) |
+                 (u64{insn.Bits(32, 8)} << 20) | wrap);
+            emit(0x5c40000000000000ULL | predicate | 250 | (u64{255} << 8) | (u64{250} << 20) |
+                 (u64{1} << 40) | (u64{3} << 41) | (u64{7} << 48));
+            emit(base(0x5c48000000000000ULL) | (u64{250} << 8) | (u64{insn.Bits(24, 8)} << 20) | wrap);
             break;
         }
         case 0x81a: {
