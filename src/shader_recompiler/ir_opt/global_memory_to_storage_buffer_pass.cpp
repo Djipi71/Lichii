@@ -19,6 +19,7 @@
 #include "common/alignment.h"
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
+#include "common/logging.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
@@ -2568,6 +2569,18 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         if (info.set.size() > max_ssbos) {
             info = std::move(relaxed);
         }
+    }
+    if (env.IsNativeProgram() && info.set.size() >= 8) {
+        // MHS3 debugging only: which constant buffer slots this program binds
+        std::string slots;
+        for (const StorageBufferAddr& buffer : info.set) {
+            slots += fmt::format(" c{}[{:#x}]{}", buffer.index, buffer.offset,
+                                 buffer.indirect != ~0U ? "*" : "");
+        }
+        LOG_INFO(Shader, "Storage slots: {} of {} (unmapped seen {}, relaxed {}, tables {}, "
+                         "routed {}):{}",
+                 info.set.size(), max_ssbos, info.unmapped_slots_seen,
+                 info.unmapped_slots_enabled, info.tables_enabled, info.routed.size(), slots);
     }
     if (info.set.size() > max_ssbos) {
         // Binding only some of them would drop the accesses through the others.
