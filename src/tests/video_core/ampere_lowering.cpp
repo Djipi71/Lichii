@@ -713,6 +713,36 @@ TEST_CASE("Ampere bindless half gather packs its taps", "[video_core][ampere]") 
     CHECK(CountMaxwell(lowered, 0x5c1808000f67f70cULL, 0) == 1);
 }
 
+TEST_CASE("Ampere bindless half gather with an offset packs its taps", "[video_core][ampere]") {
+    // Monster Hunter Stories 3 compute: TLD4.B.AOFFI.F16, handle UR4, offset in R6, taps 0, 1, 3.
+    const std::array<Instruction, 2> code{{
+        {{0x12147f63, 0x30000406, 0x081e9b16, 0x000f4200}},
+        EXIT,
+    }};
+    const auto lowered = LowerToMaxwell(code);
+    INFO(lowered.error);
+    REQUIRE(static_cast<bool>(lowered));
+    CHECK(CountMaxwell(lowered, 0x5c980780006700f7ULL, 0) == 1); // The offset into R247.
+    CHECK(CountMaxwell(lowered, 0x5c1808000f67f714ULL, 0) == 1);
+    CHECK(CountMaxwell(lowered, 0x5c1808000f67f716ULL, 0) == 1);
+}
+
+TEST_CASE("Ampere half FRND keeps the source negation", "[video_core][ampere]") {
+    // Monster Hunter Stories 3 compute: FRND.F16 R8, -R4.H1.
+    const std::array<Instruction, 2> code{{
+        {{0x00087307, 0x90000004, 0x00100800, 0x000e6200}},
+        EXIT,
+    }};
+    const auto lowered = LowerToMaxwell(code);
+    INFO(lowered.error);
+    REQUIRE(static_cast<bool>(lowered));
+    const u64 round = lowered.instructions.front();
+    CHECK((round >> 51) == (0x5ca8ULL >> 3));
+    CHECK(((round >> 41) & 1) == 1); // Upper half.
+    CHECK(((round >> 45) & 1) == 1); // Negated.
+    CHECK(((round >> 49) & 1) == 0);
+}
+
 TEST_CASE("Ampere SHFL with a register lane keeps its mode", "[video_core][ampere]") {
     // SHFL.DOWN PT, R7, R0, R5, 0x1f
     const std::array<Instruction, 2> code{{
