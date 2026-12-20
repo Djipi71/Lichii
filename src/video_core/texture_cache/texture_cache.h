@@ -4198,16 +4198,7 @@ std::pair<typename P::ImageView*, bool> TextureCache<P>::TryFindFramebufferImage
     }
 
     const auto GetImageViewForFramebuffer = [&](ImageId image_id) {
-        // An 8-bit present names no byte order on Switch 2 (Rgba8888), but the game may draw its
-        // present image as BGRA (Monster Hunter Stories 3): viewing it as RGBA swapped red and
-        // blue on screen. Keep the byte order the image was drawn with.
-        PixelFormat image_view_format = view_format;
-        const PixelFormat drawn = slot_images[image_id].info.format;
-        if (view_format == PixelFormat::A8B8G8R8_UNORM &&
-            (drawn == PixelFormat::B8G8R8A8_UNORM || drawn == PixelFormat::B8G8R8A8_SRGB)) {
-            image_view_format = PixelFormat::B8G8R8A8_UNORM;
-        }
-        ImageViewInfo info{ImageViewType::e2D, image_view_format};
+        ImageViewInfo info{ImageViewType::e2D, view_format};
         if (config.blending == Tegra::BlendMode::Opaque) {
             info.x_source = static_cast<u8>(SwizzleSource::R);
             info.y_source = static_cast<u8>(SwizzleSource::G);
