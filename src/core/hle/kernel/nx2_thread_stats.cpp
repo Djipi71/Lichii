@@ -311,7 +311,7 @@ void DumpStacks(KernelCore& kernel, KProcess* process) {
         for (size_t f = 0; f < backtraces[i].size() && f < 16; ++f) {
             const auto& entry = backtraces[i][f];
             fmt::format_to(std::back_inserter(frames), "{}{}+{:#x}@{:#x}{}{}", f == 0 ? "" : " <- ",
-                           entry.module, entry.offset, entry.address,
+                           entry.module, entry.offset, entry.original_address,
                            entry.name.empty() ? "" : " ", entry.name.substr(0, 80));
         }
         LOG_INFO(Kernel, "  t{} '{}' prio {} {}: {}", thread->GetThreadId(),
