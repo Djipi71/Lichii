@@ -2848,9 +2848,9 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                            dest + 2 > register_limit || second_dest + 2 > register_limit ||
                            (second_dest < dest + 2 && dest < second_dest + 2) ||
                            (insn.words[3] & 0xc00001ffU))) ||
-                // A bindless half gather (bit 91 set for its uniform handle) packs its taps as the
-                // bound one does: Monster Hunter Stories 3's compute shaders.
-                (half && ((bindless && array) || offsets || !insn.Bits(60, 1) || insn.Bits(80, 1) ||
+                // A bindless half gather (bit 91 set for its uniform handle), with or without an
+                // AOFFI offset, packs its taps as the bound one does: Monster Hunter Stories 3.
+                (half && ((bindless && array) || (offsets && !bindless) || !insn.Bits(60, 1) || insn.Bits(80, 1) ||
                           (!bindless && insn.Bits(91, 1)) ||
                           (source_b != 255 && source_b >= register_limit) ||
                           dest >= register_limit ||
@@ -3242,12 +3242,15 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         }
         case 0x307: case 0xb07: { // FRND.F32, round to an integral floating-point value (0xb07: cbuf)
             if (opcode == 0x307 && (insn.words[2] & ~0xc000U) == 0x00100800U) {
-                if (insn.Bits(24, 8) || (insn.words[1] & ~0x100000ffU) ||
+                // Bit 60 selects the upper half; 63 and 62 negate and take the absolute value of
+                // the source, as in the F32 form (Monster Hunter Stories 3: FRND.F16 of -R4.H1).
+                if (insn.Bits(24, 8) || (insn.words[1] & ~0xd00000ffU) ||
                     (insn.words[3] & 0xc00001ffU))
                     return fail(index, "native half round mode");
                 emit(base(0x5ca8000000000000ULL) | (u64{1} << 8) | (u64{1} << 10) |
                      (u64{insn.Bits(32, 8)} << 20) | (u64{8 + insn.Bits(78, 2)} << 39) |
-                     (u64{insn.Bits(60, 1)} << 41));
+                     (u64{insn.Bits(60, 1)} << 41) | (u64{insn.Bits(63, 1)} << 45) |
+                     (u64{insn.Bits(62, 1)} << 49));
                 break;
             }
             if (insn.Bits(75, 2) != 2 || insn.Bits(84, 2) != 2 || insn.Bits(81, 3) ||
