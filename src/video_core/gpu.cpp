@@ -43,6 +43,7 @@
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/gpu_trace/recorder.h"
+#include "video_core/nx2_perf_switch.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_split.h"
 #include "video_core/pending_maps.h"
@@ -455,6 +456,9 @@ struct GPU::Impl {
     }
 
     VideoCore::RasterizerDownloadArea OnCPURead(DAddr addr, u64 size) {
+        if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipCpuReadFlush)) [[unlikely]] {
+            return {};
+        }
         if (sync_request_failed.load(std::memory_order_acquire)) {
             return {};
         }

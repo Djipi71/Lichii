@@ -78,6 +78,7 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
+#include "video_core/nx2_perf_switch.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_render_view.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -2747,6 +2748,9 @@ bool RasterizerVulkan::RunDrawDebugHooks(bool is_indexed) {
 }
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+    if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipDraw)) [[unlikely]] {
+        return;
+    }
     if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {
         if (VideoCommon::GpuSplit::Unlends() && TryUnlendDraw(is_indexed, instance_count)) {
             return;
@@ -2848,6 +2852,9 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
 }
 
 void RasterizerVulkan::DrawIndirect() {
+    if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipDraw)) [[unlikely]] {
+        return;
+    }
     if (VideoCommon::GpuSplit::Unlends()) {
         VideoCommon::GpuSplit::Get().NoteLent(VideoCommon::GpuSplit::UnlendReason::Indirect);
     }
@@ -3414,6 +3421,9 @@ void RasterizerVulkan::PlayUnlentClear(UnlentClear& clear) {
 }
 
 void RasterizerVulkan::Clear(u32 layer_count) {
+    if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipClear)) [[unlikely]] {
+        return;
+    }
     if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {
         if (VideoCommon::GpuSplit::UnlendsClear() && TryUnlendClear(layer_count)) {
             return;
@@ -4211,6 +4221,9 @@ void RasterizerVulkan::PlayUnlentDispatch(UnlentDispatch& dispatch) {
 }
 
 void RasterizerVulkan::DispatchCompute() {
+    if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipCompute)) [[unlikely]] {
+        return;
+    }
     if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {
         if (VideoCommon::GpuSplit::UnlendsDispatch() && TryUnlendDispatch()) {
             return;

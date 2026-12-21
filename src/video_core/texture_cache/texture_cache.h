@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "video_core/nx2_perf_switch.h"
+
 #include <algorithm>
 #include <atomic>
 #include <charconv>
@@ -3496,6 +3498,23 @@ template <class P>
 void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
     VideoCommon::GpuSplit::RenderOwned("TextureCache::DownloadMemory");
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::TextureCache};
+    if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::LogDownloads)) [[unlikely]] {
+        static std::atomic<u32> logged{};
+        ForEachImageInRegion(cpu_addr, size, [&](ImageId, ImageBase& image) {
+            if (IsDownloadable(image) && logged.fetch_add(1, std::memory_order_relaxed) < 400) {
+                LOG_INFO(HW_GPU,
+                         "perf: download read [{:#x}+{:#x}) image cpu {:#x} gpu {:#x} {}x{}x{} "
+                         "fmt {} levels {} bytes {:#x} flags {:#x}",
+                         cpu_addr, size, image.cpu_addr, image.gpu_addr, image.info.size.width,
+                         image.info.size.height, image.info.size.depth,
+                         static_cast<u32>(image.info.format), image.info.resources.levels,
+                         image.guest_size_bytes, static_cast<u32>(image.flags));
+            }
+        });
+    }
+    if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipTextureDownload)) [[unlikely]] {
+        return;
+    }
     WritebackRanges::TickedRanges landed;
     if (WritebackPendingOver(cpu_addr, size)) {
         LandPendingDownloads(landed);

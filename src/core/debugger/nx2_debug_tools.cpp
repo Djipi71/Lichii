@@ -40,6 +40,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/gpu_trace/recorder.h"
 #include "video_core/nx2_debug_control.h"
+#include "video_core/nx2_perf_switch.h"
 #include "video_core/renderer_base.h"
 
 namespace Core::Nx2Debug {
@@ -593,6 +594,27 @@ json RenderFollower(ToolState&, const json& params) {
     return {{"previous", previous}, {"on", split.RenderPosting()}};
 }
 
+/// Debug: VideoCommon::Nx2Perf switches. {"bits": n} sets them all, {"set": n} / {"clear": n}
+/// turns some on or off; returns the previous and current bits.
+json PerfSwitch(ToolState&, const json& params) {
+    auto& bits = VideoCommon::Nx2Perf::Bits();
+    const u32 previous = bits.load();
+    if (params.contains("bits")) {
+        bits.store(params.at("bits").get<u32>());
+    }
+    if (params.contains("set")) {
+        bits.fetch_or(params.at("set").get<u32>());
+    }
+    if (params.contains("clear")) {
+        bits.fetch_and(~params.at("clear").get<u32>());
+    }
+    return {{"previous", previous},
+            {"bits", bits.load()},
+            {"legend",
+             "1 skip texture downloads, 2 skip clears, 4 skip CPU-read flushes, 8 skip draws, "
+             "16 skip compute, 256 log downloads"}};
+}
+
 json ReadMemory(ToolState& state, const json& params) {
     const u64 address = AddressParam(params, "address");
     const u64 size = ReadSize(params, address);
@@ -852,6 +874,7 @@ Handlers MakeHandlers(const std::shared_ptr<ToolState>& state) {
         {"speed_limit", handler(SpeedLimit)},
         {"host_timing", handler(HostTiming)},
         {"render_follower", handler(RenderFollower)},
+        {"perf_switch", handler(PerfSwitch)},
         {"read_memory", handler(ReadMemory)},
         {"search_memory", handler(SearchMemory)},
         {"read_gpu_memory", handler(ReadGpuMemory)},
