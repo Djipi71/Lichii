@@ -1599,6 +1599,7 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
             }
             render_terminal_draw = true;
             const Nx2Profile::Scope method_scope{Nx2Profile::Zone::Method};
+            const Nx2Profile::MethodTimer method_timer{2u, method};
             maxwell3d->CallMethod(*system, method, argument, (head & (Direct | IsLast)) != 0);
             render_terminal_draw = false;
             return (head & HasSegment) != 0 ? 2 : 1;
@@ -1629,14 +1630,18 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
         if (!engine->reports_fast_draw_breaks) {
             Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
         }
+        // Debug: engine 2 is Maxwell3D (the only engine that reports fast draw breaks), 7 others.
+        const u32 timer_engine = engine->reports_fast_draw_breaks ? 2u : 7u;
         if ((head & Direct) != 0) {
             Nx2Profile::Scope method_scope{Nx2Profile::Zone::Method};
+            const Nx2Profile::MethodTimer method_timer{timer_engine, method};
             engine->ConsumeSink(*system);
             engine->CallMethod(*system, method, argument, true);
         } else if (!engine->execution_mask[method]) {
             engine->method_sink.emplace_back(method, argument);
         } else {
             Nx2Profile::Scope method_scope{Nx2Profile::Zone::Method};
+            const Nx2Profile::MethodTimer method_timer{timer_engine, method};
             engine->ConsumeSink(*system);
             if ((head & HasSegment) != 0) {
                 engine->current_dma_segment = entry[1];
@@ -1664,6 +1669,8 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
             Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
         }
         Nx2Profile::Scope method_scope{Nx2Profile::Zone::Method};
+        const Nx2Profile::MethodTimer method_timer{engine->reports_fast_draw_breaks ? 2u : 7u,
+                                                   method};
         engine->ConsumeSink(*system);
         if ((head & HasSegment) != 0) {
             engine->current_dma_segment = entry[2];
