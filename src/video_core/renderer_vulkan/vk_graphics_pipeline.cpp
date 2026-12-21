@@ -1418,6 +1418,26 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
         bool can_defer_handles = !handle_has_indirect_ssbo_ptr && handle_ssbo_stages_mask == 0 &&
                                  buffer_cache.runtime.HasRenderUniformPool();
         static constexpr u32 MaxInlineHandleCbufBytes = 4096;
+        // Handles in a constant buffer that is not bound (NVN2's root tables, bank 17, live in
+        // Maxwell3D::root_tables) are read here, where the engine state is current.
+        for (size_t stage = 0; stage < NUM_STAGES && can_defer_handles; ++stage) {
+            if (!stages_present[stage]) {
+                continue;
+            }
+            const auto& cbufs = maxwell3d->state.shader_stages[stage].const_buffers;
+            const auto unbound = [&](u32 index) { return index >= cbufs.size() || !cbufs[index].enabled; };
+            for (const auto& desc : stage_infos[stage].texture_descriptors) {
+                if (desc.handle_program == ~0U &&
+                    (unbound(desc.cbuf_index) || (desc.has_secondary && unbound(desc.secondary_cbuf_index)))) {
+                    can_defer_handles = false;
+                }
+            }
+            for (const auto& desc : stage_infos[stage].image_descriptors) {
+                if (desc.handle_program == ~0U && unbound(desc.cbuf_index)) {
+                    can_defer_handles = false;
+                }
+            }
+        }
         if (can_defer_handles) {
             for (u32 sm = handle_cbuf_stages_mask; sm != 0 && can_defer_handles; sm &= sm - 1) {
                 const size_t stage = static_cast<size_t>(std::countr_zero(sm));
@@ -1605,19 +1625,32 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                     return VideoCommon::EvaluateTextureHandleCached(
                         info, desc.handle_program, cbuf_address, read_u32, storage_base, index);
                 }
-                ASSERT(cbufs[desc.cbuf_index].enabled);
-                const GPUVAddr addr{cbufs[desc.cbuf_index].address + desc.cbuf_offset +
-                                    (index << desc.size_shift)};
+                // NVN2's root tables (bank 17 when it is not bound) come from Maxwell3D.
+                const auto read_cbuf_word{[&](u32 cbuf_index, u32 offset) -> u32 {
+                    if (cbuf_index < cbufs.size() && cbufs[cbuf_index].enabled) {
+                        return read_u32(cbufs[cbuf_index].address + offset);
+                    }
+                    const auto& tables{maxwell3d->root_tables.tables};
+                    if (cbuf_index == 17 && maxwell3d->root_tables.loaded && offset % 4 == 0 &&
+                        offset < sizeof(tables)) {
+                        return tables[offset / 256][(offset % 256) / 4];
+                    }
+                    static std::atomic<u32> logged{};
+                    if (logged.fetch_add(1, std::memory_order_relaxed) < 32) {
+                        LOG_ERROR(Render_Vulkan, "Texture handle in unbound constant buffer {} at 0x{:x}",
+                                  cbuf_index, offset);
+                    }
+                    return 0;
+                }};
+                const u32 offset{desc.cbuf_offset + (index << desc.size_shift)};
                 if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&>) {
                     if (desc.has_secondary) {
-                        ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
-                        const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
-                                                     desc.secondary_cbuf_offset};
-                        return (read_u32(addr) << desc.shift_left) |
-                               (read_u32(separate_addr) << desc.secondary_shift_left);
+                        return (read_cbuf_word(desc.cbuf_index, offset) << desc.shift_left) |
+                               (read_cbuf_word(desc.secondary_cbuf_index, desc.secondary_cbuf_offset)
+                                << desc.secondary_shift_left);
                     }
                 }
-                return read_u32(addr);
+                return read_cbuf_word(desc.cbuf_index, offset);
             }};
             u32 ptr_idx = stage_texture_ptr_base[stage];
             for (const auto& desc : info.texture_descriptors) {
