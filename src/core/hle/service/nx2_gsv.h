@@ -1466,6 +1466,16 @@ private:
     // - Regions 214 backs as they are written: the texture cache reads an image's memory in full
     //   when it uploads it, which makes the game's pages behind it resident on the host, while
     //   unwritten blocks read as zero for free (title 1: ~1 GB less resident at 150 s).
+    // Debug (EDEN_NX2_WATCH_MAP_SPAN=<hex>): how far from the watched address 216 maps and
+    // unmaps are logged (4 MiB by default).
+    static u64 WatchMapSpan() {
+        static const u64 span = [] {
+            const char* value = std::getenv("EDEN_NX2_WATCH_MAP_SPAN");
+            return value != nullptr ? std::strtoull(value, nullptr, 16) : 0x400000ULL;
+        }();
+        return span;
+    }
+
     void ApplyGpuOnlyRequest(u64 region, const SparseMapRequest& request) {
         auto& registry = Nvidia::Devices::Nx2GpuMemoryRegistry::Get();
         const u64 gpu_address = request.gpu_address;
@@ -1474,7 +1484,8 @@ private:
             // Debug (EDEN_NX2_WATCH_GPU): unmaps within 4 MiB of the watched address.
             if (const char* value = std::getenv("EDEN_NX2_WATCH_GPU"); value != nullptr) {
                 const u64 watch = std::strtoull(value, nullptr, 16);
-                if (gpu_address < watch + 0x400000 && gpu_address + size + 0x400000 > watch) {
+                const u64 span = WatchMapSpan();
+                if (gpu_address < watch + span && gpu_address + size + span > watch) {
                     LOG_INFO(Service, "nx2:gpu 216 GPU-only unmap [{:#x}, +{:#x}] near watch",
                              gpu_address, size);
                 }
@@ -1539,8 +1550,8 @@ private:
             const char* value = std::getenv("EDEN_NX2_WATCH_GPU");
             return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;
         }();
-        const bool watched = watch_gpu != 0 && gpu_address < watch_gpu + 0x400000 &&
-                             gpu_address + size + 0x400000 > watch_gpu;
+        const bool watched = watch_gpu != 0 && gpu_address < watch_gpu + WatchMapSpan() &&
+                             gpu_address + size + WatchMapSpan() > watch_gpu;
         if ((log_maps && ++m_gpu_only_maps_logged <= 400) || watched) {
             LOG_INFO(Service,
                      "nx2:gpu 216 GPU-only map [{:#x}, +{:#x}] in region {:#x} (lazy {}) -> memory "
