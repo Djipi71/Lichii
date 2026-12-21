@@ -4884,6 +4884,109 @@ void GraphicsPipeline::PeekHandleTables(
             }
         }
     }
+
+    // The handle programs themselves, run here on the words peeked so far: a storage or global
+    // word they read from a page not peeked yet is peeked if the GPU wrote it (a table a compute
+    // pass fills, a GPU-only region the programs index through), and they run again, up to four
+    // rounds, as an address can come from a word peeked in the round before.
+    const GPUVAddr storage_align_mask =
+        ~(GPUVAddr{(std::max)(u64{device.GetStorageBufferAlignment()}, u64{1})} - 1);
+    std::unordered_set<GPUVAddr> checked_pages;
+    for (const auto& handle_peek : handle_peeks) {
+        for (GPUVAddr page = handle_peek.base & ~GPUVAddr{0xfff};
+             page < handle_peek.base + handle_peek.bytes.size(); page += 0x1000) {
+            checked_pages.insert(page);
+        }
+    }
+    static std::atomic<u32> dry_logged{};
+    for (int round = 0; round < 4; ++round) {
+        std::vector<GPUVAddr> wanted;
+        const auto read_peeked = [&](GPUVAddr addr) -> u32 {
+            for (const auto& handle_peek : handle_peeks) {
+                if (addr < handle_peek.base ||
+                    addr - handle_peek.base + 4 > handle_peek.bytes.size()) {
+                    continue;
+                }
+                const u64 offset = addr - handle_peek.base;
+                for (const auto& [begin, length] : handle_peek.copied) {
+                    if (offset >= begin && offset + 4 <= begin + length) {
+                        u32 value;
+                        std::memcpy(&value, handle_peek.bytes.data() + offset, sizeof(value));
+                        return value;
+                    }
+                }
+            }
+            if (!checked_pages.contains(addr & ~GPUVAddr{0xfff})) {
+                wanted.push_back(addr & ~GPUVAddr{0xfff});
+            }
+            return gpu_memory->Read<u32>(addr);
+        };
+        for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+            if (!stages_present[stage] || stage_infos[stage].handle_programs.empty()) {
+                continue;
+            }
+            const Shader::Info& info{stage_infos[stage]};
+            const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
+            const auto cbuf_address{[&cbufs, this](u32 cbuf) -> VideoCommon::CbufBinding {
+                return RootTableAware(cbufs, cbuf, *maxwell3d);
+            }};
+            const auto storage_base{[&](u32 binding) -> GPUVAddr {
+                if (binding >= info.storage_buffers_descriptors.size()) {
+                    return 0;
+                }
+                const auto& desc = info.storage_buffers_descriptors[binding];
+                GPUVAddr base = VideoCommon::ReadCbufAddress(cbuf_address, desc.cbuf_index,
+                                                             desc.cbuf_offset, read_peeked);
+                if (base != 0 && desc.indirect_offset != ~0U) {
+                    base = read_peeked(base + desc.indirect_offset) |
+                           (u64{read_peeked(base + desc.indirect_offset + 4)} << 32);
+                }
+                return base & storage_align_mask;
+            }};
+            const auto run = [&](u32 program, u32 count) {
+                for (u32 element = 0; element < (std::min)(count, 8U); ++element) {
+                    (void)VideoCommon::EvaluateTextureHandleCached(info, program, cbuf_address,
+                                                                   read_peeked, storage_base,
+                                                                   element);
+                }
+            };
+            for (const auto& desc : info.texture_descriptors) {
+                if (desc.handle_program != ~0U) {
+                    run(desc.handle_program, desc.count);
+                }
+            }
+            for (const auto& desc : info.image_descriptors) {
+                if (desc.handle_program != ~0U) {
+                    run(desc.handle_program, desc.count);
+                }
+            }
+        }
+        std::ranges::sort(wanted);
+        wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+        if (wanted.empty()) {
+            break;
+        }
+        for (const GPUVAddr page : wanted) {
+            if (checked_pages.size() > 256) {
+                break;
+            }
+            checked_pages.insert(page);
+            const auto device_page = gpu_memory->GpuToCpuAddress(page);
+            if (!device_page) {
+                continue;
+            }
+            HandlePeek handle_peek{page, std::vector<u8>(0x1000), {}};
+            const bool peeked =
+                peek(*device_page, 0x1000, handle_peek.bytes.data(), handle_peek.copied);
+            if (dry_logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+                LOG_INFO(Render_Vulkan, "Handle program pre-run {}: page {:#x} (device {:#x}): {}",
+                         round, page, *device_page, peeked ? "GPU-written, peeked" : "guest memory");
+            }
+            if (peeked) {
+                handle_peeks.push_back(std::move(handle_peek));
+            }
+        }
+    }
 }
 
 } // namespace Vulkan
