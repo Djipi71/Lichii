@@ -642,12 +642,12 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                  (u64{251} << 20) | (u64{1} << 41) | (u64{7} << 48));
         };
         // A bindless constant buffer source (cx[URa][offset], bit 91) of FMUL, FADD, FFMA, F2I,
-        // FMNMX or FSET:
+        // FMNMX, FSET or MUFU:
         // read it into R246 and lower the register form. On the constant buffer forms (0xa..) it
         // is the second source; on FFMA's 0x623 the third, the second register in bits 64-71.
         if (insn.Bits(91, 1) && (opcode == 0xa20 || opcode == 0xa21 || opcode == 0x621 ||
                                  opcode == 0xa23 || opcode == 0x623 || opcode == 0xb05 ||
-                                 opcode == 0xa09 || opcode == 0xa0a)) {
+                                 opcode == 0xa09 || opcode == 0xa0a || opcode == 0xb08)) {
             if (!bindless_cbuf()) return fail(index, "native bindless constant buffer source");
             bindless_cbuf_load(246, 4);
             const auto set_bits = [&](u32 first, u32 count, u32 value) {
@@ -4143,7 +4143,10 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 emit(base(0x5c98000000000000ULL) | (u64{15} << 39) | (u64{250} << 20));
                 break;
             }
-            if (rewritten_uniform && opcode == 0x210 && insn.Bits(81, 6) != 0x3f) {
+            // A guarded UIADD3 with one carry out and no third source is a 64-bit add's low half,
+            // which the carry path below handles under a uniform guard.
+            const bool guarded_low_add = guarded_uniform && insn.Bits(84, 3) == 7 && insn.Bits(64, 8) == 255;
+            if (rewritten_uniform && opcode == 0x210 && insn.Bits(81, 6) != 0x3f && !guarded_low_add) {
                 const u32 first = insn.Bits(81, 3), second = insn.Bits(84, 3);
                 if (guarded_uniform || (insn.words[2] & ~0x007e00ffU) != 0x0781e000U ||
                     (insn.words[1] & ~0xffU) || (first != 7 && first == second))
