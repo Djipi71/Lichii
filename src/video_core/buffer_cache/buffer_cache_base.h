@@ -59,6 +59,11 @@
 
 namespace VideoCommon {
 
+/// Debug (EDEN_NX2_WATCH_GPU): the compute shader whose storage buffers are being bound.
+inline thread_local u64 g_watch_compute_hash = 0;
+inline thread_local u32 g_watch_compute_slot = 0;
+
+
 using BufferId = Common::SlotId;
 
 struct Nx2ListCopyStamp {

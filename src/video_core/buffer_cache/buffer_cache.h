@@ -2742,9 +2742,9 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
             const auto device = gpu_memory->GpuToCpuAddress(ssbo_addr);
             const bool modified = device && IsRegionGpuModified(*device, 8);
             LOG_INFO(HW_GPU,
-                     "Null native storage slot {}: c{}[{:#x}] at {:#x} holds {:#x} in guest "
-                     "memory{} (cbuf size {:#x}, grid {})",
-                     ssbo_index, cbuf_index, cbuf_offset, ssbo_addr, pointer,
+                     "Null native storage slot {} of shader {:016x}: c{}[{:#x}] at {:#x} holds "
+                     "{:#x} in guest memory{} (cbuf size {:#x}, grid {})",
+                     ssbo_index, g_watch_compute_hash, cbuf_index, cbuf_offset, ssbo_addr, pointer,
                      device ? (modified ? ", GPU-modified in the buffer cache" : "")
                             : ", unmapped",
                      cbufs[cbuf_index].size.Value(), launch_desc.grid_dim_x.Value());
@@ -6484,9 +6484,11 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
             static std::atomic<u32> watched{};
             if (watched.fetch_add(1, std::memory_order_relaxed) < 300) {
                 LOG_INFO(HW_GPU,
-                         "Watch {:#x} (device {:#x}): written {} binding gpu {:#x}+{:#x} device "
+                         "Watch {:#x} (device {:#x}): written {} binding (shader {:016x} slot {}) "
+                         "gpu {:#x}+{:#x} device "
                          "{:#x} native {} table {} sized {} wanted from {:#x} next {:#x}: {}",
                          watch_gpu, watch_device.value_or(0), compute ? "compute" : "graphics",
+                         compute ? g_watch_compute_hash : 0, compute ? g_watch_compute_slot : 0,
                          binding.gpu_addr, binding.size, binding.device_addr, native_pointer,
                          table_pointer, sized, gpu_addr, next_qword,
                          reaches ? "reaches it" : "near, does not reach it");
