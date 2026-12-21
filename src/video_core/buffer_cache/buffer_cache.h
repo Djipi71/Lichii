@@ -6454,9 +6454,11 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
             // a written one isn't split into separate ranges without sparse sources.
             const u32 wanted = size;
             size = static_cast<u32>(gpu_memory->MaxContinuousRange(gpu_addr, size));
-            if (native_pointer && compute && is_written && sized_by_word && size < wanted &&
-                runtime.PrefersSparseSources()) {
-                sparse_wanted = wanted;
+            if constexpr (requires { runtime.PrefersSparseSources(); }) {
+                if (native_pointer && compute && is_written && sized_by_word && size < wanted &&
+                    runtime.PrefersSparseSources()) {
+                    sparse_wanted = wanted;
+                }
             }
             if (native_pointer && (compute || sized)) {
                 struct Counts {
