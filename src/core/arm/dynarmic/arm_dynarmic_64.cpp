@@ -8,6 +8,8 @@
 #include <cstdlib>
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
+#include <string>
+#include <fmt/format.h>
 #endif
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
@@ -83,6 +85,28 @@ u64 DynarmicCallbacks64::MemoryRead(u64 vaddr, size_t size) {
         if (logged.fetch_add(1) < 32) {
             LOG_ERROR(Core_ARM, "Unmapped read {:#x} ({} bytes) at pc {:#x} lr {:#x} sp {:#x}", vaddr, size,
                       m_parent.m_jit->GetPC(), m_parent.m_jit->GetRegister(30), m_parent.m_jit->GetSP());
+            // Who called: walk the frame-pointer chain, and keep the registers, so the code that
+            // handed the guest a null object can be found.
+            std::string chain;
+            u64 fp = m_parent.m_jit->GetRegister(29);
+            for (int depth = 0; depth < 16 && fp != 0 && (fp & 7) == 0; ++depth) {
+                if (!m_memory.IsValidVirtualAddressRange(fp, 16)) {
+                    break;
+                }
+                const u64 next = m_memory.Read64(fp);
+                const u64 ret = m_memory.Read64(fp + 8);
+                chain += fmt::format(" {:#x}", ret);
+                if (next <= fp) {
+                    break;
+                }
+                fp = next;
+            }
+            std::string regs;
+            for (int i = 0; i < 31; ++i) {
+                regs += fmt::format(" x{}={:#x}", i, m_parent.m_jit->GetRegister(i));
+            }
+            LOG_ERROR(Core_ARM, "  unmapped read callers:{}", chain);
+            LOG_ERROR(Core_ARM, "  unmapped read registers:{}", regs);
         }
     }
     return value;
