@@ -509,6 +509,8 @@ ComputePipeline::ConfigureResult ComputePipeline::Configure(
         ASSERT(desc.count == 1);
         VideoCommon::g_watch_compute_hash = shader_hash;
         VideoCommon::g_watch_compute_slot = static_cast<u32>(ssbo_index);
+        VideoCommon::g_watch_compute_program =
+            kepler_compute.regs.code_loc.Address() + kepler_compute.launch_description.program_start;
         buffer_cache.BindComputeStorageBuffer(ssbo_index, desc.cbuf_index, desc.cbuf_offset,
                                               desc.is_written, desc.indirect_offset,
 
@@ -787,6 +789,8 @@ void ComputePipeline::ConfigureBack(Tegra::Engines::KeplerCompute& kepler_comput
         ASSERT(desc.count == 1);
         VideoCommon::g_watch_compute_hash = shader_hash;
         VideoCommon::g_watch_compute_slot = static_cast<u32>(ssbo_index);
+        VideoCommon::g_watch_compute_program =
+            kepler_compute.regs.code_loc.Address() + kepler_compute.launch_description.program_start;
         buffer_cache.BindComputeStorageBuffer(ssbo_index, desc.cbuf_index, desc.cbuf_offset,
                                               desc.is_written, desc.indirect_offset,
                                               desc.write_extent);
