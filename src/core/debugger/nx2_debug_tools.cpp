@@ -612,7 +612,7 @@ json PerfSwitch(ToolState&, const json& params) {
             {"bits", bits.load()},
             {"legend",
              "1 skip texture downloads, 2 skip clears, 4 skip CPU-read flushes, 8 skip draws, "
-             "16 skip compute, 256 log downloads"}};
+             "16 skip compute, 32 skip downloads under image uploads, 256 log downloads"}};
 }
 
 json ReadMemory(ToolState& state, const json& params) {

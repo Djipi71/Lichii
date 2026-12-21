@@ -19,8 +19,12 @@ enum Bit : u32 {
     SkipCpuReadFlush = 1u << 2,    ///< Guest CPU reads of GPU-written memory do not wait
     SkipDraw = 1u << 3,            ///< RasterizerVulkan::Draw/DrawIndirect draw nothing
     SkipCompute = 1u << 4,         ///< RasterizerVulkan::DispatchCompute dispatches nothing
+    SkipUploadFlush = 1u << 5,     ///< Image uploads do not download overlapping GPU images
     LogDownloads = 1u << 8,        ///< Log the images TextureCache::DownloadMemory downloads
 };
+
+/// The image whose upload (TextureCache::RefreshContents) runs on this thread, if any.
+inline thread_local const void* t_uploading = nullptr;
 
 inline std::atomic<u32>& Bits() {
     static std::atomic<u32> bits{[] {

@@ -3502,17 +3502,32 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         static std::atomic<u32> logged{};
         ForEachImageInRegion(cpu_addr, size, [&](ImageId, ImageBase& image) {
             if (IsDownloadable(image) && logged.fetch_add(1, std::memory_order_relaxed) < 400) {
+                const auto* up = static_cast<const ImageBase*>(VideoCommon::Nx2Perf::t_uploading);
                 LOG_INFO(HW_GPU,
                          "perf: download read [{:#x}+{:#x}) image cpu {:#x} gpu {:#x} {}x{}x{} "
-                         "fmt {} levels {} bytes {:#x} flags {:#x}",
+                         "fmt {} levels {} bytes {:#x} flags {:#x} | upload {}",
                          cpu_addr, size, image.cpu_addr, image.gpu_addr, image.info.size.width,
                          image.info.size.height, image.info.size.depth,
                          static_cast<u32>(image.info.format), image.info.resources.levels,
-                         image.guest_size_bytes, static_cast<u32>(image.flags));
+                         image.guest_size_bytes, static_cast<u32>(image.flags),
+                         up == nullptr
+                             ? std::string{"none"}
+                             : fmt::format("cpu {:#x} gpu {:#x} {}x{}x{} fmt {} levels {} layers {} "
+                                           "bytes {:#x} flags {:#x} type {}",
+                                           up->cpu_addr, up->gpu_addr, up->info.size.width,
+                                           up->info.size.height, up->info.size.depth,
+                                           static_cast<u32>(up->info.format),
+                                           up->info.resources.levels, up->info.resources.layers,
+                                           up->guest_size_bytes, static_cast<u32>(up->flags),
+                                           static_cast<u32>(up->info.type)));
             }
         });
     }
     if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipTextureDownload)) [[unlikely]] {
+        return;
+    }
+    if (VideoCommon::Nx2Perf::t_uploading != nullptr &&
+        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipUploadFlush)) [[unlikely]] {
         return;
     }
     WritebackRanges::TickedRanges landed;
@@ -4806,6 +4821,10 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         return;
     }
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::TextureUpload};
+    const void* const previous_uploading = std::exchange(VideoCommon::Nx2Perf::t_uploading, &image);
+    SCOPE_EXIT {
+        VideoCommon::Nx2Perf::t_uploading = previous_uploading;
+    };
 
     // Images uploaded by layer stay tracked while some of their layers are dirty.
     if (False(image.flags & ImageFlagBits::Tracked)) {
