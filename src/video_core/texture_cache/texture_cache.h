@@ -4489,7 +4489,8 @@ const char* TextureCache<P>::DmaCopyWholeImage(GPUVAddr src_addr, GPUVAddr dst_a
     constexpr ImageFlagBits excluded =
         ImageFlagBits::Remapped | ImageFlagBits::CompactLayers | ImageFlagBits::UnwrittenSparse |
         ImageFlagBits::Unbacked | ImageFlagBits::SparseTiles | ImageFlagBits::SparseLayers |
-        ImageFlagBits::StreamedLayers | ImageFlagBits::Converted | ImageFlagBits::IsDecoding;
+        ImageFlagBits::StreamedLayers | ImageFlagBits::Converted | ImageFlagBits::IsDecoding |
+        ImageFlagBits::BadOverlap;
     // The newest single-level 2D image that starts at the address and spans exactly the copy.
     const auto find = [&](GPUVAddr address) {
         ImageId found{};
