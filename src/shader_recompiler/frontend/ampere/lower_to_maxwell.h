@@ -144,7 +144,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             return instruction.Bits(75, 2) == 3 ? 2U : 1U;
         case 0x83b:
             return instruction.Bits(72, 2) == 3 ? std::nullopt : std::optional<u32>{1U << instruction.Bits(72, 2)};
-        case 0x381: case 0x981: case 0x984: case 0xb82: {
+        case 0x381: case 0x981: case 0x984: case 0x582: case 0xb82: {
             const u32 width = instruction.Bits(73, 3);
             if (width > 6) return std::nullopt;
             return width == 6 ? 4U : width == 5 ? 2U : 1U;
@@ -524,8 +524,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         // NVK's bindless cbuf descriptor). The address goes to R246:R247 and the read becomes a
         // global load at the offset (Monster Hunter Stories 3's character shaders read their
         // materials this way).
-        const auto bindless_cbuf = [&]() -> bool {
-            const u32 pair = insn.Bits(32, 6);
+        const auto bindless_cbuf = [&](u32 pair_bit = 32) -> bool {
+            const u32 pair = insn.Bits(pair_bit, 6);
             if ((pair & 1) || pair >= 62) return false;
             const u32 low = uniform_register(pair), high = uniform_register(pair + 1);
             if (low == ~0U || high == ~0U || low >= 246 || high >= 246) return false;
@@ -1420,6 +1420,20 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 return fail(index, "native uniform shift mode");
             emit(0x3848000000000000ULL | predicate | dst_reg |
                  (u64{high_result ? high_reg : low_reg} << 8) | (u64{insn.words[1]} << 20));
+            break;
+        }
+        case 0x582: { // LDC Rd, cx[URa][Rb + offset]: URa (bits 24-29) the bindless handle,
+            // Rb (64-71) a byte index, width at 73-75 (Monster Hunter Stories 3). A global load.
+            const u32 width = insn.Bits(73, 3), index_reg = insn.Bits(64, 8);
+            if (width > 5 || (insn.words[2] & ~0xeffU) != 0x08000000U || insn.Bits(30, 2) ||
+                (insn.words[1] & 0xffc0003fU) || dest == 255 ||
+                (width == 5 && ((dest & 1) || dest >= 246)) || !bindless_cbuf(24))
+                return fail(index, "native bindless indexed constant load mode");
+            if (index_reg != 255) {
+                emit(0x5c10000000000000ULL | predicate | 246 | (u64{246} << 8) | (u64{index_reg} << 20) | (u64{1} << 47));
+                emit(0x5c10000000000000ULL | predicate | 247 | (u64{247} << 8) | (u64{255} << 20) | (u64{1} << 43));
+            }
+            bindless_cbuf_load(dest, width);
             break;
         }
         case 0xb82: { // LDC indexed byte offset; bits 78-79 the mode as Maxwell's (2 = IS)
