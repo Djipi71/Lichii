@@ -6513,7 +6513,15 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         const GPUVAddr near_begin = watch_gpu - (std::min)(watch_gpu, GPUVAddr{0x400000});
         const GPUVAddr near_end = watch_gpu + 0x400000;
         const auto watch_device = gpu_memory->GpuToCpuAddress(watch_gpu);
-        const bool is_near = binding.gpu_addr < near_end && binding.gpu_addr + binding.size > near_begin;
+        // The range the pointer asked for, before a mapping gap cut it: its size word, or the
+        // 8 MiB a bare native pointer gets.
+        const u64 asked = static_cast<u32>(next_qword >> 32) == 0 && static_cast<u32>(next_qword) != 0
+                              ? (std::max)(u64{static_cast<u32>(next_qword)}, u64{binding.size})
+                              : (native_pointer ? (std::max)(u64{8_MiB}, u64{binding.size})
+                                                : u64{binding.size});
+        const bool asked_reaches = gpu_addr <= watch_gpu && watch_gpu < gpu_addr + asked;
+        const bool is_near = (binding.gpu_addr < near_end && binding.gpu_addr + binding.size > near_begin) ||
+                             asked_reaches;
         const bool reaches = watch_device && binding.device_addr <= *watch_device &&
                              *watch_device < binding.device_addr + binding.size;
         if (is_near || reaches) {
@@ -6528,7 +6536,9 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
                          compute ? g_watch_compute_slot : 0,
                          binding.gpu_addr, binding.size, binding.device_addr, native_pointer,
                          table_pointer, sized, gpu_addr, next_qword,
-                         reaches ? "reaches it" : "near, does not reach it");
+                         reaches        ? "reaches it"
+                         : asked_reaches ? "asked to reach it, cut short at a mapping gap"
+                                         : "near, does not reach it");
             }
         }
     }
