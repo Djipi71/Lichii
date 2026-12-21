@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
@@ -82,7 +83,25 @@ u64 DynarmicCallbacks64::MemoryRead(u64 vaddr, size_t size) {
     if (auto& unmapped = Core::Memory::UnmappedReadFlag(); unmapped != 0) {
         unmapped = 0;
         static std::atomic<u32> logged{};
-        if (logged.fetch_add(1) < 32) {
+        // Past the first 32, one full report every 10 s with how many happened since: whether a
+        // game keeps reading through null pointers on a screen, and its registers then.
+        static std::atomic<u64> since{};
+        static std::atomic<s64> last_window{};
+        const u32 count = logged.fetch_add(1);
+        bool report = count < 32;
+        if (!report) {
+            since.fetch_add(1, std::memory_order_relaxed);
+            const s64 now = std::chrono::duration_cast<std::chrono::seconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+            s64 last = last_window.load(std::memory_order_relaxed);
+            if (now - last >= 10 && last_window.compare_exchange_strong(last, now)) {
+                report = true;
+                LOG_ERROR(Core_ARM, "{} unmapped reads in the last 10 s",
+                          since.exchange(0, std::memory_order_relaxed));
+            }
+        }
+        if (report) {
             LOG_ERROR(Core_ARM, "Unmapped read {:#x} ({} bytes) at pc {:#x} lr {:#x} sp {:#x}", vaddr, size,
                       m_parent.m_jit->GetPC(), m_parent.m_jit->GetRegister(30), m_parent.m_jit->GetSP());
             // Who called: walk the frame-pointer chain, and keep the registers, so the code that
