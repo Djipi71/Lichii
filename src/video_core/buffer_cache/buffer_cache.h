@@ -2826,6 +2826,24 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
         }
     }
     channel_state->compute_storage_write_marks[ssbo_index] = static_cast<u32>(mark);
+    // Debug (EDEN_NX2_WATCH_GPU=<hex>): the compute dispatches that may write the watched address.
+    static const GPUVAddr watch_write = [] {
+        const char* value = std::getenv("EDEN_NX2_WATCH_GPU");
+        return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;
+    }();
+    if (watch_write != 0 && is_written && binding.gpu_addr != 0 && watch_write >= binding.gpu_addr &&
+        watch_write - binding.gpu_addr < full_size) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 400) {
+            LOG_INFO(HW_GPU,
+                     "Watch: compute shader {:016x} program {:#x} storage {} (c{}[{:#x}]) may "
+                     "write [{:#x}, +{:#x}] (marked {:#x}), grid {}x{}x{}",
+                     g_watch_compute_hash, g_watch_compute_program, ssbo_index, cbuf_index,
+                     cbuf_offset, binding.gpu_addr, full_size, mark,
+                     launch_desc.grid_dim_x.Value(), launch_desc.grid_dim_y.Value(),
+                     launch_desc.grid_dim_z.Value());
+        }
+    }
 }
 
 template <class P>

@@ -689,6 +689,8 @@ private:
                           VideoCommon::CommandArena* collect_arena = nullptr);
     void TickFrameRender();
     void TickFrameBackFull();
+    /// Downloads the GPU-written pages handle programs read this frame (HandleReadPages).
+    void DownloadHandlePages();
     void TickFrameBackLight();
     void TraceInlineToMemory(GPUVAddr address, size_t copy_size, std::span<const u8> memory,
                              std::optional<DAddr> cpu_addr);

@@ -34,6 +34,56 @@ struct CbufBinding {
 /// Storage buffer address the last storage read of this thread used, for TracedHandleProgram.
 inline thread_local GPUVAddr traced_storage_base{};
 
+/// The pages handle programs read storage words from. Handles are computed on the CPU from guest
+/// memory, but a game can have the GPU write its handle tables (Monster Hunter Stories 3 copies its
+/// material tables with a compute kernel): guest memory then reads zero, every draw samples the
+/// default texture, and the characters show no color. The rasterizer downloads the pages the host
+/// GPU wrote once a frame (DownloadHandlePages), so the next frame's handles see the tables.
+class HandleReadPages {
+public:
+    static void Note(GPUVAddr address) {
+        thread_local GPUVAddr last_page = ~GPUVAddr{};
+        const GPUVAddr page = address >> PageBits;
+        if (page == last_page || address == 0) {
+            return;
+        }
+        last_page = page;
+        std::scoped_lock lock{mutex};
+        if (pages.size() < MaxPages &&
+            std::find(pages.begin(), pages.end(), page) == pages.end()) {
+            pages.push_back(page);
+            pending.store(true, std::memory_order_relaxed);
+        }
+    }
+
+    [[nodiscard]] static bool Pending() noexcept {
+        return pending.load(std::memory_order_relaxed);
+    }
+
+    /// The page addresses noted since the last call, sorted.
+    static std::vector<GPUVAddr> Take() {
+        std::vector<GPUVAddr> taken;
+        {
+            std::scoped_lock lock{mutex};
+            taken.swap(pages);
+            pending.store(false, std::memory_order_relaxed);
+        }
+        std::sort(taken.begin(), taken.end());
+        for (GPUVAddr& page : taken) {
+            page <<= PageBits;
+        }
+        return taken;
+    }
+
+    static constexpr u32 PageBits = 12;
+
+private:
+    static constexpr size_t MaxPages = 512;
+    static inline std::mutex mutex;
+    static inline std::vector<GPUVAddr> pages;
+    static inline std::atomic<bool> pending{};
+};
+
 /// Shader::EvaluateHandleProgram, which with EDEN_NX2_LOG_HANDLES=1 also logs, the first time
 /// each program gives each result (up to 120 lines every 10 s), the program and every word it read.
 template <typename ReadCbuf, typename ReadStorage, typename ReadGlobal>
@@ -196,6 +246,7 @@ u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_mem
                    const GPUVAddr base{StorageBufferBase(info, binding, gpu_memory, cbuf_address,
                                                          storage_alignment)};
                    traced_storage_base = base;
+                   HandleReadPages::Note(base != 0 ? base + offset : 0);
                    return base != 0 ? gpu_memory.template Read<u32>(base + offset) : 0U;
                },
                element,
@@ -248,6 +299,7 @@ void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_m
             known_bases |= u64{1} << binding;
         }
         traced_storage_base = bases[binding];
+        HandleReadPages::Note(bases[binding] != 0 ? bases[binding] + offset : 0);
         return bases[binding] != 0 ? gpu_memory.template Read<u32>(bases[binding] + offset) : 0U;
     };
     for (u32 element = 0; element < count; ++element) {
@@ -276,6 +328,7 @@ u32 EvaluateTextureHandleCached(const Shader::Info& info, u32 program, CbufAddre
                [&](u32 binding, u32 offset) -> u32 {
                    const GPUVAddr base{storage_base(binding)};
                    traced_storage_base = base;
+                   HandleReadPages::Note(base != 0 ? base + offset : 0);
                    return base != 0 ? read_u32(base + offset) : 0U;
                },
                element,
@@ -318,6 +371,7 @@ void EvaluateTextureHandlesCached(const Shader::Info& info, u32 program, CbufAdd
             known_bases |= u64{1} << binding;
         }
         traced_storage_base = bases[binding];
+        HandleReadPages::Note(bases[binding] != 0 ? bases[binding] + offset : 0);
         return bases[binding] != 0 ? read_u32(bases[binding] + offset) : 0U;
     };
     for (u32 element = 0; element < count; ++element) {

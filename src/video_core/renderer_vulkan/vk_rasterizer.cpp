@@ -6808,11 +6808,60 @@ void RasterizerVulkan::OnBackFrameBoundary() {
     oot_back_actor_captured = false;
 }
 
+void RasterizerVulkan::DownloadHandlePages() {
+    // See VideoCommon::HandleReadPages. EDEN_NX2_HANDLE_READBACK=0 turns it off.
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_HANDLE_READBACK");
+        return value == nullptr || value[0] != '0';
+    }();
+    const std::vector<GPUVAddr> pages = VideoCommon::HandleReadPages::Take();
+    if (!enabled || pages.empty() || gpu_memory == nullptr) {
+        return;
+    }
+    constexpr u64 page_size = u64{1} << VideoCommon::HandleReadPages::PageBits;
+    std::vector<std::pair<DAddr, u64>> ranges;
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        for (const GPUVAddr page : pages) {
+            const auto device = gpu_memory->GpuToCpuAddress(page, page_size);
+            if (!device || !buffer_cache.IsRegionGpuModified(*device, page_size)) {
+                continue;
+            }
+            if (!ranges.empty() && ranges.back().first + ranges.back().second == *device) {
+                ranges.back().second += page_size;
+            } else {
+                ranges.emplace_back(*device, page_size);
+            }
+        }
+        for (const auto& [device, size] : ranges) {
+            buffer_cache.DownloadMemory(device, size);
+        }
+    }
+    static std::atomic<u64> downloaded{};
+    static std::atomic<s64> last_log{};
+    u64 bytes{};
+    for (const auto& range : ranges) {
+        bytes += range.second;
+    }
+    downloaded.fetch_add(bytes, std::memory_order_relaxed);
+    const s64 now = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+    if (s64 last = last_log.load(std::memory_order_relaxed);
+        now - last >= 10 && last_log.compare_exchange_strong(last, now)) {
+        LOG_INFO(HW_GPU,
+                 "Handle tables: {} pages read this frame, {} GPU-written ranges downloaded "
+                 "({} KiB in all so far)",
+                 pages.size(), ranges.size(), downloaded.load(std::memory_order_relaxed) >> 10);
+    }
+}
+
 void RasterizerVulkan::TickFrameBackFull() {
     OnBackFrameBoundary();
     VideoCommon::GpuSplit::CheckParked(VideoCommon::GpuSplit::Unparked::FrameTick);
     buffer_cache_runtime.Nx2Slots().LandDone(
         std::bind_front(&RasterizerVulkan::Nx2LandOwedWord, this));
+    DownloadHandlePages();
     if (VideoCore::Nx2Debug::HasRequests()) {
         if (auto capture = VideoCore::Nx2Debug::TakeCapture()) {
             frame_dump.Arm(std::move(*capture));
@@ -6880,7 +6929,8 @@ void RasterizerVulkan::TickFrameBackLight() {
     OnBackFrameBoundary();
     buffer_cache_runtime.Nx2Slots().LandDone(
         std::bind_front(&RasterizerVulkan::Nx2LandOwedWord, this));
-    bool need_full = VideoCore::Nx2Debug::HasRequests();
+    bool need_full =
+        VideoCore::Nx2Debug::HasRequests() || VideoCommon::HandleReadPages::Pending();
     if (!need_full) {
         std::scoped_lock lock{buffer_cache.mutex};
         need_full = buffer_cache.NeedsFullFrameTick();
