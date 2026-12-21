@@ -131,7 +131,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         case 0x220: case 0xa20: case 0x221: case 0x421: case 0x621:
         case 0x223: case 0x423: case 0x623: case 0x823: case 0xa23:
         case 0x243: case 0x245: case 0x306:
-        case 0x919: case 0xc12: case 0x300: case 0x210: case 0x308:
+        case 0x919: case 0x925: case 0xc12: case 0x300: case 0x210: case 0x308:
             return instruction.Bits(16, 8) == 255 ? 0U : 1U;
         case 0x225: case 0x625: case 0x825:
         case 0xa28: case 0x228: case 0x22b: case 0xa2b: case 0x62b: case 0x229: case 0x629:
@@ -4448,6 +4448,12 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // threads and falls through, BREAK drops the thread from that wait. Eden runs threads
             // independently, so all three are no-ops (a SYNC would wrongly jump, and a branch
             // out of a lowered SSY region would leave its token on Eden's flow stack).
+            break;
+        case 0x925: // PIXLD.MY_INDEX Rd (bits 78-80 = 3, Mesa NAK): the sample index.
+            if (insn.words[0] & 0xff000000U || insn.words[1] || (insn.words[2] & ~0x03800000U) != 0x000ec000U)
+                return fail(index, "native pixel load mode");
+            // Maxwell PIXLD: mode at 31-33 (5 = MY_INDEX), RZ address, PT predicate output at 45-47.
+            emit(base(0xefe8000000000000ULL) | (u64{255} << 8) | (u64{5} << 31) | (u64{7} << 45));
             break;
         case 0x946:
             // YIELD (Monster Hunter Stories 3's compare-and-swap loops): only a scheduling hint.
