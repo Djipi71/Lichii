@@ -2267,6 +2267,14 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
         return lend(pipeline != nullptr && pipeline->IsMeshPipeline() ? Reason::Mesh
                                                                       : Reason::NotBuilt);
     }
+    // Handle tables a compute pass wrote are copied from the host buffers here, before any cache
+    // lock is taken and before the vertex state checks a lend would reset, so ConfigureBack's
+    // handle programs read them instead of stale guest memory.
+    pipeline->SetEngine(maxwell3d, gpu_memory);
+    pipeline->PeekHandleTables(
+        [this](DAddr addr, u64 size, u8* out, std::vector<std::pair<u64, u64>>& copied) {
+            return PeekGpuWritten(addr, size, out, copied);
+        });
     // Owed list words (Nx2ListIndirect) in the draw's buffers are patched in its packet, but
     // the back reads texture handles and storage buffer descriptors from the constant buffers
     // itself: one over an owed word would read its placeholder. Only the buffers it reads them
