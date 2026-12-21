@@ -1635,7 +1635,8 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 return base & storage_align_mask;
             }};
             // Test (EDEN_NX2_HANDLE_DOWNLOAD=1): a handle table the GPU wrote holds its words in
-            // the host buffer only; download its first 64 KiB to guest memory before reading it.
+            // the host buffer only; its first 64 KiB is downloaded to guest memory without
+            // waiting, so the handles read here are those of a frame or so earlier.
             static const bool handle_download = [] {
                 const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
                 return value != nullptr && value[0] == '1';
@@ -1658,7 +1659,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                              binding, base, *device, modified);
                 }
                 if (modified) {
-                    buffer_cache.DownloadMemory(*device, window);
+                    buffer_cache.RequestReadDownload(*device, window);
                 }
                 return base;
             }};

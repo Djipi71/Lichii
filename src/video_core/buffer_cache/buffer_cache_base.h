@@ -383,6 +383,20 @@ public:
     /// then, and another read of them waits for these copies (GetFlushArea: in_flight).
     void DownloadMemoryForRead(DAddr device_addr, u64 size);
 
+    /// For texture handle tables the GPU wrote (MHS3's material tables): writes finished read
+    /// downloads to guest memory, then records one for [device_addr, +size) when it is still
+    /// GPU-modified and no download in flight covers it. Never waits for the host GPU, so the
+    /// words reach guest memory a frame or so after the GPU wrote them.
+    void RequestReadDownload(DAddr device_addr, u64 size) {
+        if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+            WriteCompletedReadDownloads();
+            if (!IsRegionGpuModified(device_addr, size) || ReadDownloadsCover(device_addr, size)) {
+                return;
+            }
+            DownloadMemoryForRead(device_addr, size);
+        }
+    }
+
     /// Cached GPU page -> host pointer lookup (validated by gpu_memory->HostPointerSerial()).
     [[nodiscard]] const u8* LookupGpuPageHost(GPUVAddr gpu_page) noexcept {
         if (!gpu_memory) {
