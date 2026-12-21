@@ -4813,7 +4813,16 @@ void GraphicsPipeline::PeekHandleTables(
             trace(stage, binding, base, *device, window, peeked ? "copied" : "not GPU-written");
             if (peeked) {
                 static std::atomic<u32> logged{};
-                if (logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+                // The first 64, then one every 5 s: the tables fill in long after the screen opens.
+                static std::array<std::atomic<s64>, 2> next_logs{};
+                auto& next_log = next_logs[(base >> 39) & 1];
+                const s64 now_s = std::chrono::duration_cast<std::chrono::seconds>(
+                                      std::chrono::steady_clock::now().time_since_epoch())
+                                      .count();
+                s64 due = next_log.load(std::memory_order_relaxed);
+                const bool periodic =
+                    now_s >= due && next_log.compare_exchange_strong(due, now_s + 5);
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 64 || periodic) {
                     std::string ranges;
                     for (const auto& [begin, length] : handle_peek.copied) {
                         u64 nonzero = 0;

@@ -1471,6 +1471,14 @@ private:
         const u64 gpu_address = request.gpu_address;
         const u64 size = request.size;
         if (request.memory_handle == 0) {
+            // Debug (EDEN_NX2_WATCH_GPU): unmaps within 4 MiB of the watched address.
+            if (const char* value = std::getenv("EDEN_NX2_WATCH_GPU"); value != nullptr) {
+                const u64 watch = std::strtoull(value, nullptr, 16);
+                if (gpu_address < watch + 0x400000 && gpu_address + size + 0x400000 > watch) {
+                    LOG_INFO(Service, "nx2:gpu 216 GPU-only unmap [{:#x}, +{:#x}] near watch",
+                             gpu_address, size);
+                }
+            }
             ++m_tile_unmaps;
             DropGpuOnlyTiles(gpu_address, size, true);
             return;
@@ -1526,7 +1534,14 @@ private:
             const char* value = std::getenv("EDEN_NX2_LOG_HANDLES");
             return value != nullptr && value[0] == '1';
         }();
-        if (log_maps && ++m_gpu_only_maps_logged <= 400) {
+        // Debug (EDEN_NX2_WATCH_GPU): maps within 4 MiB of the watched address are always logged.
+        static const u64 watch_gpu = [] {
+            const char* value = std::getenv("EDEN_NX2_WATCH_GPU");
+            return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;
+        }();
+        const bool watched = watch_gpu != 0 && gpu_address < watch_gpu + 0x400000 &&
+                             gpu_address + size + 0x400000 > watch_gpu;
+        if ((log_maps && ++m_gpu_only_maps_logged <= 400) || watched) {
             LOG_INFO(Service,
                      "nx2:gpu 216 GPU-only map [{:#x}, +{:#x}] in region {:#x} (lazy {}) -> memory "
                      "{} offset {:#x} = CPU {:#x}",

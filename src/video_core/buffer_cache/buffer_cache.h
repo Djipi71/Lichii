@@ -6467,6 +6467,32 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
             .known_single_range = known_single,
         };
     }();
+    // Debug (EDEN_NX2_WATCH_GPU=<hex GPU address>): written storage bindings near the watched
+    // address, and whether their device range reaches the watched address's device page.
+    static const GPUVAddr watch_gpu = [] {
+        const char* value = std::getenv("EDEN_NX2_WATCH_GPU");
+        return value != nullptr ? static_cast<GPUVAddr>(std::strtoull(value, nullptr, 16)) : 0;
+    }();
+    if (watch_gpu != 0 && is_written && binding.size != 0) {
+        const GPUVAddr near_begin = watch_gpu - (std::min)(watch_gpu, GPUVAddr{0x400000});
+        const GPUVAddr near_end = watch_gpu + 0x400000;
+        const auto watch_device = gpu_memory->GpuToCpuAddress(watch_gpu);
+        const bool near = binding.gpu_addr < near_end && binding.gpu_addr + binding.size > near_begin;
+        const bool reaches = watch_device && binding.device_addr <= *watch_device &&
+                             *watch_device < binding.device_addr + binding.size;
+        if (near || reaches) {
+            static std::atomic<u32> watched{};
+            if (watched.fetch_add(1, std::memory_order_relaxed) < 300) {
+                LOG_INFO(HW_GPU,
+                         "Watch {:#x} (device {:#x}): written {} binding gpu {:#x}+{:#x} device "
+                         "{:#x} native {} table {} sized {} wanted from {:#x} next {:#x}: {}",
+                         watch_gpu, watch_device.value_or(0), compute ? "compute" : "graphics",
+                         binding.gpu_addr, binding.size, binding.device_addr, native_pointer,
+                         table_pointer, sized, gpu_addr, next_qword,
+                         reaches ? "reaches it" : "near, does not reach it");
+            }
+        }
+    }
     std::rotate(set.begin(), set.end() - 1, set.end());
     set[0] = {owner, gpu_addr, next_qword, serial, alignment, flags, binding};
     return binding;
