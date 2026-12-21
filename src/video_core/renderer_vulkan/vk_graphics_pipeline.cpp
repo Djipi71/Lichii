@@ -7,7 +7,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
 #include <iostream>
 #include <span>
 #include <vector>
@@ -23,6 +28,8 @@
 #include "common/bit_field.h"
 #include "common/cityhash.h"
 #include "common/zstd_compression.h"
+#include "core/core.h"
+#include "video_core/gpu.h"
 #include "video_core/renderer_vulkan/fast_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
@@ -72,6 +79,57 @@ struct SeparateArraySet {
 };
 
 namespace {
+
+/// Test (EDEN_NX2_HANDLE_DOWNLOAD=1): brings texture handle tables the GPU wrote back to guest
+/// memory the way a guest CPU read of them would (GPU::OnCPURead), from a thread of its own: the
+/// thread that prepares draws must not wait for the host GPU. The handles read meanwhile are
+/// the older words, so new ones show a frame or so later.
+class HandleReadback {
+public:
+    static HandleReadback& Get() {
+        static HandleReadback instance;
+        return instance;
+    }
+
+    void Request(Core::System& system, DAddr address, u64 size) {
+        {
+            std::scoped_lock lock{mutex};
+            if (!pending.insert(address).second) {
+                return;
+            }
+            queue.emplace_back(address, size);
+            if (!started) {
+                started = true;
+                std::thread{[this, &system] { Run(system); }}.detach();
+            }
+        }
+        cv.notify_one();
+    }
+
+private:
+    void Run(Core::System& system) {
+        for (;;) {
+            std::pair<DAddr, u64> request;
+            {
+                std::unique_lock lock{mutex};
+                cv.wait(lock, [this] { return !queue.empty(); });
+                request = queue.front();
+                queue.pop_front();
+            }
+            if (system.IsPoweredOn()) {
+                (void)system.GPU().OnCPURead(request.first, request.second);
+            }
+            std::scoped_lock lock{mutex};
+            pending.erase(request.first);
+        }
+    }
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<std::pair<DAddr, u64>> queue;
+    std::unordered_set<DAddr> pending;
+    bool started{};
+};
 /// The binding of constant bank `cbuf` for handle programs: the bound buffer, or NVN2's root
 /// tables (held by Maxwell3D) for bank 17 when no buffer is bound there and they were loaded.
 template <typename Cbufs>
@@ -1635,8 +1693,8 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 return base & storage_align_mask;
             }};
             // Test (EDEN_NX2_HANDLE_DOWNLOAD=1): a handle table the GPU wrote holds its words in
-            // the host buffer only; its first 64 KiB is downloaded to guest memory without
-            // waiting, so the handles read here are those of a frame or so earlier.
+            // the host buffer only; HandleReadback brings its first 64 KiB back to guest memory
+            // without this thread waiting, so the handles read here may be a frame or so old.
             static const bool handle_download = [] {
                 const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
                 return value != nullptr && value[0] == '1';
@@ -1659,7 +1717,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                              binding, base, *device, modified);
                 }
                 if (modified) {
-                    buffer_cache.RequestReadDownload(*device, window);
+                    HandleReadback::Get().Request(gpu_memory->GetSystem(), *device, window);
                 }
                 return base;
             }};
