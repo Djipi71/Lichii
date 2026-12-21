@@ -3503,13 +3503,30 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         ForEachImageInRegion(cpu_addr, size, [&](ImageId, ImageBase& image) {
             if (IsDownloadable(image) && logged.fetch_add(1, std::memory_order_relaxed) < 400) {
                 const auto* up = static_cast<const ImageBase*>(VideoCommon::Nx2Perf::t_uploading);
+                // Whether the image's GPU range maps the read's pages now (its map views were
+                // made when it was registered).
+                std::string now_maps = "?";
+                if (gpu_memory != nullptr) {
+                    bool maps = false;
+                    std::string pieces;
+                    u32 count = 0;
+                    for (const auto& [piece, piece_size] :
+                         gpu_memory->GetSubmappedDeviceRange(image.gpu_addr,
+                                                             image.guest_size_bytes)) {
+                        maps |= piece < cpu_addr + size && cpu_addr < piece + piece_size;
+                        if (count++ < 6) {
+                            pieces += fmt::format(" {:#x}+{:#x}", piece, piece_size);
+                        }
+                    }
+                    now_maps = fmt::format("{} ({} pieces:{})", maps ? "yes" : "NO", count, pieces);
+                }
                 LOG_INFO(HW_GPU,
                          "perf: download read [{:#x}+{:#x}) image cpu {:#x} gpu {:#x} {}x{}x{} "
-                         "fmt {} levels {} bytes {:#x} flags {:#x} | sites {} | dma reject line {} | zone {} | upload {}",
+                         "fmt {} levels {} bytes {:#x} flags {:#x} | image maps read now {} | sites {} | dma reject line {} | zone {} | upload {}",
                          cpu_addr, size, image.cpu_addr, image.gpu_addr, image.info.size.width,
                          image.info.size.height, image.info.size.depth,
                          static_cast<u32>(image.info.format), image.info.resources.levels,
-                         image.guest_size_bytes, static_cast<u32>(image.flags),
+                         image.guest_size_bytes, static_cast<u32>(image.flags), now_maps,
                          VideoCommon::Nx2Perf::SitesText(),
                          VideoCommon::Nx2Perf::g_dma_reject.load(std::memory_order_relaxed),
                          VideoCommon::Nx2Profile::zone_names[static_cast<size_t>(

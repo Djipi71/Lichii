@@ -160,6 +160,19 @@ void MaxwellDMA::Launch() {
             dp.height, dp.depth, dp.origin.x.Value(), dp.origin.y.Value(),
             dp.block_size.height.Value(), static_cast<u32>(memory_manager.GetPageKind(regs.offset_in)),
             static_cast<u32>(memory_manager.GetPageKind(regs.offset_out)));
+        const auto pieces = [&](GPUVAddr address) {
+            std::string text;
+            u32 count = 0;
+            for (const auto& [piece, piece_size] :
+                 memory_manager.GetSubmappedDeviceRange(address, 8192u * 2048u)) {
+                if (count++ < 6) {
+                    text += fmt::format(" {:#x}+{:#x}", piece, piece_size);
+                }
+            }
+            return fmt::format("{} pieces:{}", count, text);
+        };
+        perf_description += " | src dev " + pieces(regs.offset_in) + " | dst dev " +
+                            pieces(regs.offset_out);
     }
     const VideoCommon::Nx2Perf::Site perf_site{perf_log ? perf_description.c_str() : __FILE__,
                                                __LINE__};
