@@ -27,6 +27,64 @@ struct CbufBinding {
     u32 size{};
 };
 
+/// Shader::EvaluateHandleProgram, which with EDEN_NX2_LOG_HANDLES=1 also logs, the first time
+/// each program gives each result (up to 300 lines), the program and every word it read.
+template <typename ReadCbuf, typename ReadStorage, typename ReadGlobal>
+std::optional<u32> TracedHandleProgram(std::span<const u32> code, ReadCbuf&& read_cbuf,
+                                       ReadStorage&& read_storage, u32 element,
+                                       ReadGlobal&& read_global) {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_LOG_HANDLES");
+        return value != nullptr && value[0] == '1';
+    }();
+    static std::atomic<int> lines{};
+    if (!enabled || lines.load(std::memory_order_relaxed) >= 300) {
+        return Shader::EvaluateHandleProgram(code, read_cbuf, read_storage, element, read_global);
+    }
+    std::string reads;
+    const auto result = Shader::EvaluateHandleProgram(
+        code,
+        [&](u32 index, u32 offset) -> u32 {
+            const u32 value = read_cbuf(index, offset);
+            reads += fmt::format(" c{}[{:#x}]={:#x}", index, offset, value);
+            return value;
+        },
+        [&](u32 binding, u32 offset) -> u32 {
+            const u32 value = read_storage(binding, offset);
+            reads += fmt::format(" s{}[{:#x}]={:#x}", binding, offset, value);
+            return value;
+        },
+        element,
+        [&](u64 address) -> u32 {
+            const u32 value = read_global(address);
+            reads += fmt::format(" g[{:#x}]={:#x}", address, value);
+            return value;
+        });
+    u64 key = 0xcbf29ce484222325ULL;
+    for (const u32 word : code) {
+        key = (key ^ word) * 0x100000001b3ULL;
+    }
+    key ^= u64{result.value_or(0xdeadbeefU)} * 0x9e3779b97f4a7c15ULL;
+    static std::mutex mutex;
+    static std::unordered_map<u64, bool> seen;
+    {
+        std::scoped_lock lock{mutex};
+        if (!seen.emplace(key, true).second) {
+            return result;
+        }
+    }
+    if (lines.fetch_add(1, std::memory_order_relaxed) >= 300) {
+        return result;
+    }
+    std::string program;
+    for (size_t i = 0; i < code.size() && i < 64; ++i) {
+        program += fmt::format(" {:x}", code[i]);
+    }
+    LOG_INFO(HW_GPU, "Handle program [{}] element {} -> {}:{}", program, element,
+             result ? fmt::format("{:#x}", *result) : std::string{"malformed"}, reads);
+    return result;
+}
+
 template <typename CbufAddress>
 GPUVAddr ResolveCbufWordAddress(CbufAddress&& cbuf_address, u32 index, u32 offset,
                                 u32 word_size = sizeof(u32)) {
@@ -74,7 +132,7 @@ GPUVAddr StorageBufferBase(const Shader::Info& info, u32 binding, Memory& gpu_me
 template <typename Memory, typename CbufAddress>
 u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_memory,
                           CbufAddress&& cbuf_address, u64 storage_alignment, u32 element = 0) {
-    return Shader::EvaluateHandleProgram(
+    return TracedHandleProgram(
                info.handle_programs[program],
                [&](u32 index, u32 offset) -> u32 {
                    const GPUVAddr addr{ResolveCbufWordAddress(cbuf_address, index, offset)};
@@ -137,7 +195,7 @@ void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_m
     };
     for (u32 element = 0; element < count; ++element) {
         output(element,
-               Shader::EvaluateHandleProgram(info.handle_programs[program], read_cbuf,
+               TracedHandleProgram(info.handle_programs[program], read_cbuf,
                                              read_storage, element,
                                              [&](u64 address) -> u32 {
                                                  return address != 0
@@ -153,7 +211,7 @@ void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_m
 template <typename CbufAddress, typename ReadU32, typename StorageBase>
 u32 EvaluateTextureHandleCached(const Shader::Info& info, u32 program, CbufAddress&& cbuf_address,
                                 ReadU32&& read_u32, StorageBase&& storage_base, u32 element = 0) {
-    return Shader::EvaluateHandleProgram(
+    return TracedHandleProgram(
                info.handle_programs[program],
                [&](u32 index, u32 offset) -> u32 {
                    const GPUVAddr addr{ResolveCbufWordAddress(cbuf_address, index, offset)};
@@ -207,7 +265,7 @@ void EvaluateTextureHandlesCached(const Shader::Info& info, u32 program, CbufAdd
     };
     for (u32 element = 0; element < count; ++element) {
         output(element,
-               Shader::EvaluateHandleProgram(
+               TracedHandleProgram(
                    info.handle_programs[program], read_cbuf, read_storage, element,
                    [&](u64 address) -> u32 { return address != 0 ? read_u32(address) : 0U; })
                    .value_or(0U));
