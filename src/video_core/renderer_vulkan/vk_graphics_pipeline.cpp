@@ -4813,9 +4813,28 @@ void GraphicsPipeline::PeekHandleTables(
             trace(stage, binding, base, *device, window, peeked ? "copied" : "not GPU-written");
             if (peeked) {
                 static std::atomic<u32> logged{};
-                if (logged.fetch_add(1, std::memory_order_relaxed) < 32) {
-                    LOG_INFO(Render_Vulkan, "Handle table at {:#x}: {} GPU-written ranges copied",
-                             base, handle_peek.copied.size());
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+                    std::string ranges;
+                    for (const auto& [begin, length] : handle_peek.copied) {
+                        u64 nonzero = 0;
+                        for (u64 at = begin; at + 4 <= begin + length; at += 4) {
+                            u32 word;
+                            std::memcpy(&word, handle_peek.bytes.data() + at, sizeof(word));
+                            nonzero += word != 0 ? 1 : 0;
+                        }
+                        ranges += fmt::format(" [{:#x}+{:#x} nonzero words {}]", begin, length,
+                                              nonzero);
+                    }
+                    std::string words;
+                    for (u64 at = 0x40; at < 0xc0 && at + 4 <= handle_peek.bytes.size(); at += 4) {
+                        u32 word;
+                        std::memcpy(&word, handle_peek.bytes.data() + at, sizeof(word));
+                        words += fmt::format(" {:x}", word);
+                    }
+                    LOG_INFO(Render_Vulkan,
+                             "Handle table at {:#x}: {} GPU-written ranges copied:{} words "
+                             "0x40..0xc0:{}",
+                             base, handle_peek.copied.size(), ranges, words);
                 }
                 handle_peeks.push_back(std::move(handle_peek));
             }

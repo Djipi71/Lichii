@@ -665,6 +665,7 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
     if constexpr (IS_OPENGL || !USE_MEMORY_MAPS) {
         return false;
     } else {
+        constexpr bool has_mapped = requires(Buffer& buffer) { buffer.Mapped(); };
         if (size == 0 || !IsRegionGpuModified(device_addr, size)) {
             return false;
         }
@@ -672,7 +673,9 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
             BufferId buffer_id;
             BufferCopy copy;
         };
-        boost::container::small_vector<Peek, 8> peeks;
+        // As DownloadMemoryForRead: host-visible buffers are read in place, the others staged.
+        boost::container::small_vector<Peek, 8> staged;
+        boost::container::small_vector<Peek, 8> mapped;
         u64 total_size_bytes = 0;
         ForEachBufferInRange(device_addr, size, [&](BufferId buffer_id, Buffer& buffer) {
             const DAddr start = (std::max)(device_addr, buffer.CpuAddr());
@@ -681,31 +684,56 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
             if (start >= end) {
                 return;
             }
+            bool is_mapped = false;
+            if constexpr (has_mapped) {
+                is_mapped = !buffer.Mapped().empty();
+            }
             gpu_modified_ranges.ForEachInRange(start, end - start, [&](DAddr lower, DAddr upper) {
-                peeks.push_back({buffer_id, BufferCopy{
-                                                .src_offset = lower - buffer.CpuAddr(),
-                                                .dst_offset = total_size_bytes,
-                                                .size = upper - lower,
-                                            }});
+                const BufferCopy copy{
+                    .src_offset = lower - buffer.CpuAddr(),
+                    .dst_offset = total_size_bytes,
+                    .size = upper - lower,
+                };
+                if (is_mapped) {
+                    mapped.push_back({buffer_id, copy});
+                    return;
+                }
+                staged.push_back({buffer_id, copy});
                 total_size_bytes += Common::AlignUp(upper - lower, 64);
             });
         });
-        if (total_size_bytes == 0) {
+        if (staged.empty() && mapped.empty()) {
             return false;
         }
-        auto staging = runtime.DownloadStagingBuffer(total_size_bytes);
-        for (Peek& peek : peeks) {
-            BufferCopy copy = peek.copy;
-            copy.dst_offset += staging.offset;
-            runtime.CopyBuffer(staging.buffer, slot_buffers[peek.buffer_id], std::span{&copy, 1},
-                               true);
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 32) {
+            LOG_INFO(HW_GPU, "Peek at device {:#x}+{:#x}: {} staged, {} host-visible ranges",
+                     device_addr, size, staged.size(), mapped.size());
         }
-        runtime.Finish();
-        for (const Peek& peek : peeks) {
+        const auto land = [&](const Peek& peek, const u8* data) {
             const DAddr at = slot_buffers[peek.buffer_id].CpuAddr() + peek.copy.src_offset;
-            std::memcpy(out + (at - device_addr),
-                        staging.mapped_span.data() + peek.copy.dst_offset, peek.copy.size);
+            std::memcpy(out + (at - device_addr), data, peek.copy.size);
             copied.emplace_back(at - device_addr, peek.copy.size);
+        };
+        if (staged.empty()) {
+            runtime.FinishForHostRead();
+        } else {
+            auto staging = runtime.DownloadStagingBuffer(total_size_bytes);
+            for (const Peek& peek : staged) {
+                BufferCopy copy = peek.copy;
+                copy.dst_offset += staging.offset;
+                runtime.CopyBuffer(staging.buffer, slot_buffers[peek.buffer_id],
+                                   std::span{&copy, 1}, true);
+            }
+            runtime.FinishForHostRead();
+            for (const Peek& peek : staged) {
+                land(peek, staging.mapped_span.data() + peek.copy.dst_offset);
+            }
+        }
+        if constexpr (has_mapped) {
+            for (const Peek& peek : mapped) {
+                land(peek, slot_buffers[peek.buffer_id].Mapped().data() + peek.copy.src_offset);
+            }
         }
         return true;
     }
