@@ -660,6 +660,57 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
 }
 
 template <class P>
+bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out) {
+    if constexpr (IS_OPENGL || !USE_MEMORY_MAPS) {
+        return false;
+    } else {
+        if (size == 0 || !IsRegionGpuModified(device_addr, size)) {
+            return false;
+        }
+        struct Peek {
+            BufferId buffer_id;
+            BufferCopy copy;
+        };
+        boost::container::small_vector<Peek, 8> peeks;
+        u64 total_size_bytes = 0;
+        ForEachBufferInRange(device_addr, size, [&](BufferId buffer_id, Buffer& buffer) {
+            const DAddr start = (std::max)(device_addr, buffer.CpuAddr());
+            const DAddr end =
+                (std::min)(device_addr + size, buffer.CpuAddr() + buffer.SizeBytes());
+            if (start >= end) {
+                return;
+            }
+            gpu_modified_ranges.ForEachInRange(start, end - start, [&](DAddr lower, DAddr upper) {
+                peeks.push_back({buffer_id, BufferCopy{
+                                                .src_offset = lower - buffer.CpuAddr(),
+                                                .dst_offset = total_size_bytes,
+                                                .size = upper - lower,
+                                            }});
+                total_size_bytes += Common::AlignUp(upper - lower, 64);
+            });
+        });
+        if (total_size_bytes == 0) {
+            return false;
+        }
+        device_memory.ReadBlockUnsafe(device_addr, out, size);
+        auto staging = runtime.DownloadStagingBuffer(total_size_bytes);
+        for (Peek& peek : peeks) {
+            BufferCopy copy = peek.copy;
+            copy.dst_offset += staging.offset;
+            runtime.CopyBuffer(staging.buffer, slot_buffers[peek.buffer_id], std::span{&copy, 1},
+                               true);
+        }
+        runtime.Finish();
+        for (const Peek& peek : peeks) {
+            const DAddr at = slot_buffers[peek.buffer_id].CpuAddr() + peek.copy.src_offset;
+            std::memcpy(out + (at - device_addr),
+                        staging.mapped_span.data() + peek.copy.dst_offset, peek.copy.size);
+        }
+        return true;
+    }
+}
+
+template <class P>
 void BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
     if constexpr (IS_OPENGL || !USE_MEMORY_MAPS) {
         DownloadMemory(device_addr, size);

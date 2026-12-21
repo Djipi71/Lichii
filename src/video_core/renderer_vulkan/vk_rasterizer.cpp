@@ -1547,7 +1547,8 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
         report_failure("mesh emulation buffer limit");
         return;
     }
-    pipeline->FlushHandleTables();
+    pipeline->PeekHandleTables(
+        [this](DAddr addr, u64 size, u8* out) { return PeekGpuWritten(addr, size, out); });
     std::unique_lock buffer_lock{buffer_cache.mutex, std::defer_lock};
     std::unique_lock texture_lock{texture_cache.mutex, std::defer_lock};
     std::lock(buffer_lock, texture_lock);
@@ -4770,6 +4771,12 @@ void RasterizerVulkan::FlushGpuWrittenCommandListPages(std::span<const DAddr> pa
     gpu.InvalidateGPUCache();
     std::scoped_lock lock{buffer_cache.mutex};
     buffer_cache.Nx2FlushListPages(pages);
+}
+
+bool RasterizerVulkan::PeekGpuWritten(DAddr addr, u64 size, u8* out) {
+    RENDER_LEND_RESULT(PeekGpuWritten(addr, size, out))
+    std::scoped_lock lock{buffer_cache.mutex};
+    return buffer_cache.PeekGpuWritten(addr, size, out);
 }
 
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {

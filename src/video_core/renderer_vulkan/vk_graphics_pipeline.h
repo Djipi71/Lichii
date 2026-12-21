@@ -358,10 +358,11 @@ public:
     /// GPURender: the images, the descriptors and the binding, from `view`.
     bool ConfigureRender(BackHalf& half, Tegra::Engines::Maxwell3D& view);
 
-    /// Test (EDEN_NX2_HANDLE_DOWNLOAD=2): writes out to guest memory the storage buffers its
-    /// texture handle programs read that the GPU wrote, before the draw takes the cache locks
-    /// (waiting for GPURender with them held stalls it).
-    void FlushHandleTables();
+    /// Test (EDEN_NX2_HANDLE_DOWNLOAD=2): copies the storage buffers its texture handle programs
+    /// read, as the GPU wrote them, for the next Configure to read the handles from; guest memory
+    /// is left alone. Before the draw takes the cache locks: waiting for GPURender with them held
+    /// stalls it. peek is RasterizerVulkan::PeekGpuWritten.
+    void PeekHandleTables(const std::function<bool(DAddr, u64, u8*)>& peek);
 
     bool Configure(bool is_indexed, std::optional<PreparedBinding>* deferred = nullptr) {
         return configure_func(this, is_indexed, deferred);
@@ -628,6 +629,8 @@ private:
                NUM_STAGES>
         handle_only_cbuf_ranges{};
     std::array<u64, NUM_STAGES> handle_only_ssbos{};
+    /// PeekHandleTables' copies for the next Configure: GPU address and bytes.
+    std::vector<std::pair<GPUVAddr, std::vector<u8>>> handle_peeks;
     std::array<u32, NUM_STAGES> ssbo_only_cbufs{};
     std::array<std::array<std::pair<u32, u32>, Tegra::Engines::Maxwell3D::Regs::MaxConstBuffers>,
                NUM_STAGES>

@@ -1695,7 +1695,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
             // Test (EDEN_NX2_HANDLE_DOWNLOAD=1): a handle table the GPU wrote holds its words in
             // the host buffer only; HandleReadback brings its first 64 KiB back to guest memory
             // without this thread waiting, so the handles read here may be a frame or so old.
-            // 1: HandleReadback, without waiting. 2: FlushHandleTables, before the draw locks
+            // 1: HandleReadback, without waiting. 2: PeekHandleTables, before the draw locks
             // the caches; here it only logs.
             static const char handle_download = [] {
                 const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
@@ -1723,10 +1723,21 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 }
                 return base;
             }};
+            // Words PeekHandleTables copied as the GPU wrote them, else guest memory.
+            const auto read_u32_peeked{[&](GPUVAddr addr) -> u32 {
+                for (const auto& [peek_base, bytes] : handle_peeks) {
+                    if (addr >= peek_base && addr - peek_base + 4 <= bytes.size()) {
+                        u32 value;
+                        std::memcpy(&value, bytes.data() + (addr - peek_base), sizeof(value));
+                        return value;
+                    }
+                }
+                return read_u32(addr);
+            }};
             const auto read_raw{[&](const auto& desc, u32 index) -> u32 {
                 if (desc.handle_program != ~0U) {
                     return VideoCommon::EvaluateTextureHandleCached(
-                        info, desc.handle_program, cbuf_address, read_u32, storage_base_synced, index);
+                        info, desc.handle_program, cbuf_address, read_u32_peeked, storage_base_synced, index);
                 }
                 // NVN2's root tables (bank 17 when it is not bound) come from Maxwell3D.
                 const auto read_cbuf_word{[&](u32 cbuf_index, u32 offset) -> u32 {
@@ -1759,7 +1770,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
             for (const auto& desc : info.texture_descriptors) {
                 if (desc.count > 1 && desc.handle_program != ~0U) {
                     VideoCommon::EvaluateTextureHandlesCached(
-                        info, desc.handle_program, cbuf_address, read_u32, storage_base_synced, desc.count,
+                        info, desc.handle_program, cbuf_address, read_u32_peeked, storage_base_synced, desc.count,
                         [&](u32, u32 raw) { *handle_out++ = raw; });
                     ptr_idx += desc.count;
                     continue;
@@ -4730,11 +4741,12 @@ void GraphicsPipeline::Validate() {
 }
 
 
-void GraphicsPipeline::FlushHandleTables() {
+void GraphicsPipeline::PeekHandleTables(const std::function<bool(DAddr, u64, u8*)>& peek) {
     static const bool enabled = [] {
         const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
         return value != nullptr && value[0] == '2';
     }();
+    handle_peeks.clear();
     if (!enabled || maxwell3d == nullptr || gpu_memory == nullptr) {
         return;
     }
@@ -4768,13 +4780,16 @@ void GraphicsPipeline::FlushHandleTables() {
             if (!device) {
                 continue;
             }
-            bool modified;
-            {
-                std::scoped_lock lock{buffer_cache.mutex};
-                modified = buffer_cache.IsRegionGpuModified(*device, window);
+            if (std::ranges::any_of(handle_peeks, [&](const auto& p) { return p.first == base; })) {
+                continue;
             }
-            if (modified) {
-                gpu_memory->FlushRegion(base, window, VideoCommon::CacheType::BufferCache);
+            // The window must stay in one mapping: GpuToCpuAddress maps its start only.
+            if (gpu_memory->GpuToCpuAddress(base + window - 1) != *device + window - 1) {
+                continue;
+            }
+            std::vector<u8> bytes(window);
+            if (peek(*device, window, bytes.data())) {
+                handle_peeks.emplace_back(base, std::move(bytes));
             }
         }
     }
