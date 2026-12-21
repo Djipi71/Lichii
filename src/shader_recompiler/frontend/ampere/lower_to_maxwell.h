@@ -1622,6 +1622,24 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         }
         case 0x3a1: { // MATCH.ALL (.U32, or .U64 on bit 73) with only the all-equal predicate retained.
             const u32 source = insn.Bits(24, 8), target = insn.Bits(81, 3);
+            if (insn.words[2] == 0x000e8000U && insn.words[1] == 0 && dest != 255 && source < 246 &&
+                native_predicate == 7) {
+                // MATCH.ANY.U32 Rd, Ra (bit 79; Monster Hunter Stories 3): the active lanes holding
+                // this lane's value. Each lane's value is fetched with SHFL.IDX and compared in P6.
+                save_predicate(1U << 6);
+                emit(0x50d8000000070000ULL | 250 | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
+                mov_imm(252, 0);
+                for (u32 lane = 0; lane < 32; ++lane) {
+                    emit(0xef10000000070000ULL | 251 | (u64{source} << 8) | (u64{lane} << 20) |
+                         (u64{1} << 28) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
+                    emit(0x5b60000000070000ULL | 7 | (u64{6} << 3) | (u64{source} << 8) |
+                         (u64{251} << 20) | (u64{7} << 39) | (u64{2} << 49));
+                    emit(0x0400000000060000ULL | 252 | (u64{252} << 8) | (u64{1U << lane} << 20) | (u64{1} << 53));
+                }
+                emit(base(0x5c40000000000000ULL) | (u64{252} << 8) | (u64{250} << 20) | (u64{7} << 48));
+                restore_predicate(1U << 6);
+                break;
+            }
             const u32 words = insn.Bits(73, 1) ? 2 : 1;
             const u32 scratch = target == 6 ? 5U : 6U; // the comparison, saved around the match
             if (dest != 255 || source >= 254 || (words == 2 && (source & 1)) || target == 7 ||
