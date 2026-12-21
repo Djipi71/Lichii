@@ -30,6 +30,9 @@ struct CbufBinding {
     const u32* host{};
 };
 
+/// Storage buffer address the last storage read of this thread used, for TracedHandleProgram.
+inline thread_local GPUVAddr traced_storage_base{};
+
 /// Shader::EvaluateHandleProgram, which with EDEN_NX2_LOG_HANDLES=1 also logs, the first time
 /// each program gives each result (up to 300 lines), the program and every word it read.
 template <typename ReadCbuf, typename ReadStorage, typename ReadGlobal>
@@ -54,7 +57,8 @@ std::optional<u32> TracedHandleProgram(std::span<const u32> code, ReadCbuf&& rea
         },
         [&](u32 binding, u32 offset) -> u32 {
             const u32 value = read_storage(binding, offset);
-            reads += fmt::format(" s{}[{:#x}]={:#x}", binding, offset, value);
+            reads += fmt::format(" s{}[{:#x}]@{:#x}={:#x}", binding, offset,
+                                 traced_storage_base, value);
             return value;
         },
         element,
@@ -171,6 +175,7 @@ u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_mem
                [&](u32 binding, u32 offset) -> u32 {
                    const GPUVAddr base{StorageBufferBase(info, binding, gpu_memory, cbuf_address,
                                                          storage_alignment)};
+                   traced_storage_base = base;
                    return base != 0 ? gpu_memory.template Read<u32>(base + offset) : 0U;
                },
                element,
@@ -222,6 +227,7 @@ void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_m
                 StorageBufferBase(info, binding, gpu_memory, cbuf_address, storage_alignment);
             known_bases |= u64{1} << binding;
         }
+        traced_storage_base = bases[binding];
         return bases[binding] != 0 ? gpu_memory.template Read<u32>(bases[binding] + offset) : 0U;
     };
     for (u32 element = 0; element < count; ++element) {
@@ -249,6 +255,7 @@ u32 EvaluateTextureHandleCached(const Shader::Info& info, u32 program, CbufAddre
                },
                [&](u32 binding, u32 offset) -> u32 {
                    const GPUVAddr base{storage_base(binding)};
+                   traced_storage_base = base;
                    return base != 0 ? read_u32(base + offset) : 0U;
                },
                element,
@@ -290,6 +297,7 @@ void EvaluateTextureHandlesCached(const Shader::Info& info, u32 program, CbufAdd
             bases[binding] = storage_base(binding);
             known_bases |= u64{1} << binding;
         }
+        traced_storage_base = bases[binding];
         return bases[binding] != 0 ? read_u32(bases[binding] + offset) : 0U;
     };
     for (u32 element = 0; element < count; ++element) {
