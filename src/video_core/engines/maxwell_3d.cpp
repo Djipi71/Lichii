@@ -566,6 +566,23 @@ void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argume
     case RootTables::LoadMethod:
         if (root_tables.offset < 256 && root_tables.offset % 4 == 0) {
             u32& dst = root_tables.tables[root_tables.selected][root_tables.offset / 4];
+            // Debug (EDEN_NX2_MAT_REDIRECT=1): Monster Hunter Stories 3's shaders read the
+            // character material table at 0x81_4021_f800 (table 5 + 0x10), which nothing writes,
+            // while its copy kernel fills the twin table 64 KiB lower: point them at that one.
+            static const bool redirect = [] {
+                const char* value = std::getenv("EDEN_NX2_MAT_REDIRECT");
+                return value != nullptr && value[0] == '1';
+            }();
+            if (redirect && root_tables.selected == 5 && root_tables.offset == 0x10 &&
+                argument == 0x4021f800U) {
+                static std::atomic<u32> redirected{};
+                if (redirected.fetch_add(1, std::memory_order_relaxed) < 3) {
+                    const auto& table = root_tables.tables[5];
+                    LOG_INFO(HW_GPU, "Material table redirect: table 5 words 0..0x20: {:08x}",
+                             fmt::join(table.begin(), table.begin() + 0x20, " "));
+                }
+                argument = 0x4020f800U;
+            }
             if (dst != argument) {
                 dst = argument;
                 ++root_tables.serial;
