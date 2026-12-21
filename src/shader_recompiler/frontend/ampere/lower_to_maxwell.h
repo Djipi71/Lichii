@@ -1755,15 +1755,18 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 (u64{1} << 48) | (u64{operation} << 52));
             break;
         }
-        case 0x9a8: { // ATOMG.E.ADD.STRONG.GPU U32 through a uniform pointer plus an offset.
-            const u32 address = uniform_register(insn.Bits(64, 6));
+        case 0x9a8: { // ATOMG.E.<op>.STRONG.GPU U32 through a uniform pointer plus an offset.
+            // The operation (bits 87-90: ADD, MIN, MAX, INC, DEC, AND, OR, XOR, EXCH) is Maxwell
+            // ATOM's (bits 52-55); Monster Hunter Stories 3 uses OR.
+            const u32 address = uniform_register(insn.Bits(64, 6)), operation = insn.Bits(87, 4);
             const s32 offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
             if (insn.Bits(24, 8) != 255 || offset < -0x80000 || offset > 0x7ffff ||
-                (insn.words[2] & ~0x3fU) != 0x081ee140 || address == ~0U || (address & 1))
+                (insn.words[2] & ~0x0780003fU) != 0x081ee140 || operation > 8 ||
+                address == ~0U || (address & 1))
                 return fail(index, "native global atomic mode");
             emit(0xed00000000000000ULL | predicate | dest | (u64{address} << 8) |
                 (u64{insn.Bits(32, 8)} << 20) | (u64{static_cast<u32>(offset) & 0xfffff} << 28) |
-                (u64{1} << 48));
+                (u64{1} << 48) | (u64{operation} << 52));
             break;
         }
         case 0x998:
