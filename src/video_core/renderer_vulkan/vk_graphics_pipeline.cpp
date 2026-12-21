@@ -4844,6 +4844,41 @@ void GraphicsPipeline::PeekHandleTables(
                              "Handle table at {:#x}: {} GPU-written ranges copied:{} words "
                              "0x40..0xc0:{}",
                              base, handle_peek.copied.size(), ranges, words);
+                    // Debug: the 256 KiB from 64 KiB before the table, nonzero words per 4 KiB
+                    // page as the GPU holds them (a compute pass binds that range for writes).
+                    if (periodic && base >= 0x10000) {
+                        constexpr u64 scan_size = 0x40000;
+                        const GPUVAddr scan_base = base - 0x10000;
+                        const auto scan_device = gpu_memory->GpuToCpuAddress(scan_base);
+                        if (scan_device && gpu_memory->GpuToCpuAddress(scan_base + scan_size - 1) ==
+                                               *scan_device + scan_size - 1) {
+                            std::vector<u8> scan(scan_size);
+                            std::vector<std::pair<u64, u64>> scan_copied;
+                            std::string pages;
+                            if (peek(*scan_device, scan_size, scan.data(), scan_copied)) {
+                                for (u64 page = 0; page < scan_size; page += 0x1000) {
+                                    bool in_copy = false;
+                                    for (const auto& [begin, length] : scan_copied) {
+                                        in_copy |= page < begin + length && begin < page + 0x1000;
+                                    }
+                                    u64 nonzero = 0;
+                                    for (u64 at = page; at < page + 0x1000; at += 4) {
+                                        u32 word;
+                                        std::memcpy(&word, scan.data() + at, sizeof(word));
+                                        nonzero += word != 0 ? 1 : 0;
+                                    }
+                                    pages += fmt::format(" {}{}", in_copy ? "" : "-", nonzero);
+                                }
+                            }
+                            LOG_INFO(Render_Vulkan,
+                                     "GPU scan {:#x}+{:#x} (device {:#x}), nonzero words per "
+                                     "4 KiB page ('-' not GPU-written):{}",
+                                     scan_base, scan_size, *scan_device, pages);
+                        } else {
+                            LOG_INFO(Render_Vulkan, "GPU scan {:#x}: device range not contiguous",
+                                     scan_base);
+                        }
+                    }
                 }
                 handle_peeks.push_back(std::move(handle_peek));
             }
