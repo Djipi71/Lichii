@@ -7412,6 +7412,29 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
     return true;
 }
 
+const char* AccelerateDMA::ImageToImage(GPUVAddr src, GPUVAddr dst, u64 size) {
+    RENDER_LEND_RESULT(ImageToImage(src, dst, size))
+    std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+    // The buffer cache would not see the copy: leave memory it caches to the guest memory copy.
+    const auto buffers_hold = [&](GPUVAddr address, bool gpu_written) {
+        for (const auto& [piece, piece_size] :
+             texture_cache.GpuMemory()->GetSubmappedDeviceRange(address, size)) {
+            if (gpu_written ? buffer_cache.IsRegionGpuModified(piece, piece_size)
+                            : buffer_cache.IsRegionRegistered(piece, piece_size)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (buffers_hold(dst, false)) {
+        return "the buffer cache holds the destination";
+    }
+    if (buffers_hold(src, true)) {
+        return "the buffer cache wrote the source";
+    }
+    return texture_cache.DmaCopyWholeImage(src, dst, size);
+}
+
 bool AccelerateDMA::ImageToBuffer(const Tegra::DMA::ImageCopy& copy_info,
                                   const Tegra::DMA::ImageOperand& image_operand,
                                   const Tegra::DMA::BufferOperand& buffer_operand) {

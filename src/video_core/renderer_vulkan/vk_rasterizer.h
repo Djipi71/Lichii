@@ -83,6 +83,8 @@ public:
 
     void MarkNativeLayout(GPUVAddr address, size_t size) override;
 
+    const char* ImageToImage(GPUVAddr src, GPUVAddr dst, u64 size) override;
+
 private:
     template <bool IS_IMAGE_UPLOAD>
     bool DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
