@@ -3684,6 +3684,12 @@ struct RasterizerVulkan::UnlentDispatch {
     }
 };
 
+namespace {
+/// Monster Hunter Stories 3's copy kernel, and the records it binds pointers for.
+constexpr u64 CopyKernelKey = 0x84bcf29bcefc5e2fULL;
+constexpr u32 CopyKernelRecordsPerPart = 16;
+} // Anonymous namespace
+
 bool RasterizerVulkan::SplitRecordDispatch() {
     // Monster Hunter Stories 3 copies and fills buffers (its UI vertices and indices among them)
     // with a kernel whose workgroup i reads a 32-byte {destination, source, size, kind} record at
@@ -3693,8 +3699,7 @@ bool RasterizerVulkan::SplitRecordDispatch() {
     // records each, with c3 moved to their first record: workgroup i of a part is record
     // first + i. A part past 0x800 records moves c4's records into c3, as its workgroups stay
     // below 0x800. The kernel uses its workgroup index for nothing else.
-    static constexpr u64 CopyKernelKey = 0x84bcf29bcefc5e2fULL;
-    static constexpr u32 RecordsPerPart = 16;
+    static constexpr u32 RecordsPerPart = CopyKernelRecordsPerPart;
     static constexpr u32 RecordSize = 32;
     static constexpr u32 RecordBank = 3;
     static constexpr u32 HighRecordBank = 4;
@@ -3804,6 +3809,12 @@ bool RasterizerVulkan::TryUnlendDispatch() {
     }
     if (!pipeline->CanUnlend()) {
         return lend(Lent::NotBuilt);
+    }
+    // Monster Hunter Stories 3's copy kernel binds the pointers of its first 16 records only:
+    // a dispatch of more is split into parts (SplitRecordDispatch), which runs lent. Unlent, the
+    // copies of its records past the 16th were lost (the character editor's texture tables).
+    if (native_key == CopyKernelKey && qmd.grid_dim_x.Value() > CopyKernelRecordsPerPart) {
+        return lend(Lent::Hook);
     }
     // Ocarina of Time's hooks read the dispatch's registers and GPURender's state together.
     if (OcarinaTemporalMayRun() &&
