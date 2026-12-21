@@ -439,9 +439,6 @@ public:
     [[nodiscard]] const void* GpuMemoryKey() const noexcept {
         return gpu_memory;
     }
-    [[nodiscard]] Tegra::MemoryManager* GpuMemory() const noexcept {
-        return gpu_memory;
-    }
     using ImageSnapshot = typename DescriptorTable<Tegra::Texture::TICEntry, ImageViewId>::Snapshot;
 
     [[nodiscard]] bool CaptureGraphicsImages(std::span<const ImageViewInOut> views,
@@ -615,10 +612,6 @@ public:
 
     /// Pop asynchronous downloads
     void PopAsyncFlushes();
-
-    /// A DMA copy of the whole image at `src_addr` over the whole image of the same shape at
-    /// `dst_addr`: copied on the host GPU when both are cached. nullptr when it was, or why not.
-    [[nodiscard]] const char* DmaCopyWholeImage(GPUVAddr src_addr, GPUVAddr dst_addr, u64 size);
 
     [[nodiscard]] ImageId DmaImageId(const Tegra::DMA::ImageOperand& operand,
                                      const Tegra::DMA::ImageCopy& copy_info,

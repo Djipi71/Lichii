@@ -112,13 +112,6 @@ public:
         return false;
     }
 
-    /// Copies the whole image at `src` over the whole image of the same shape at `dst` on the host
-    /// GPU, when both are cached. Returns nullptr when it did, or why it didn't.
-    virtual const char* ImageToImage([[maybe_unused]] GPUVAddr src, [[maybe_unused]] GPUVAddr dst,
-                                     [[maybe_unused]] u64 size) {
-        return "not implemented";
-    }
-
     /// Record that a software block-linear DMA write placed native-order bytes into
     /// `[address, address + size)`, restoring native layout provenance after write invalidation.
     virtual void MarkNativeLayout([[maybe_unused]] GPUVAddr address, [[maybe_unused]] size_t size) {
