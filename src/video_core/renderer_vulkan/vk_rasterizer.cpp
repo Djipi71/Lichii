@@ -1547,6 +1547,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
         report_failure("mesh emulation buffer limit");
         return;
     }
+    pipeline->FlushHandleTables();
     std::unique_lock buffer_lock{buffer_cache.mutex, std::defer_lock};
     std::unique_lock texture_lock{texture_cache.mutex, std::defer_lock};
     std::lock(buffer_lock, texture_lock);

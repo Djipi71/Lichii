@@ -1695,8 +1695,8 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
             // Test (EDEN_NX2_HANDLE_DOWNLOAD=1): a handle table the GPU wrote holds its words in
             // the host buffer only; HandleReadback brings its first 64 KiB back to guest memory
             // without this thread waiting, so the handles read here may be a frame or so old.
-            // 1: HandleReadback, without waiting. 2: a flush through the rasterizer
-            // (MemoryManager::FlushRegion), which waits but lends the back to GPURender itself.
+            // 1: HandleReadback, without waiting. 2: FlushHandleTables, before the draw locks
+            // the caches; here it only logs.
             static const char handle_download = [] {
                 const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
                 return value != nullptr && (value[0] == '1' || value[0] == '2') ? value[0] : '\0';
@@ -1718,9 +1718,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                              "Handle storage s{} at {:#x} (device {:#x}): GPU-modified {}",
                              binding, base, *device, modified);
                 }
-                if (modified && handle_download == '2') {
-                    gpu_memory->FlushRegion(base, window, VideoCommon::CacheType::BufferCache);
-                } else if (modified) {
+                if (modified && handle_download == '1') {
                     HandleReadback::Get().Request(gpu_memory->GetSystem(), *device, window);
                 }
                 return base;
@@ -4729,6 +4727,57 @@ void GraphicsPipeline::Validate() {
         num_images += Shader::NumDescriptors(info.image_descriptors);
     }
     ASSERT(num_images == num_image_elements);
+}
+
+
+void GraphicsPipeline::FlushHandleTables() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
+        return value != nullptr && value[0] == '2';
+    }();
+    if (!enabled || maxwell3d == nullptr || gpu_memory == nullptr) {
+        return;
+    }
+    constexpr u64 window = 0x10000;
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        if (!stages_present[stage] || handle_only_ssbos[stage] == 0) {
+            continue;
+        }
+        const Shader::Info& info{stage_infos[stage]};
+        const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
+        const auto cbuf_address{[&cbufs, this](u32 cbuf) -> VideoCommon::CbufBinding {
+            return RootTableAware(cbufs, cbuf, *maxwell3d);
+        }};
+        const auto read_u32{[this](GPUVAddr addr) { return gpu_memory->Read<u32>(addr); }};
+        for (u64 bits = handle_only_ssbos[stage]; bits != 0; bits &= bits - 1) {
+            const u32 binding = static_cast<u32>(std::countr_zero(bits));
+            if (binding >= info.storage_buffers_descriptors.size()) {
+                continue;
+            }
+            const auto& desc = info.storage_buffers_descriptors[binding];
+            if (desc.indirect_offset != ~0U) {
+                continue;
+            }
+            const GPUVAddr base = VideoCommon::ReadCbufAddress(cbuf_address, desc.cbuf_index,
+                                                               desc.cbuf_offset, read_u32) &
+                                  ~GPUVAddr{0xff};
+            if (base == 0) {
+                continue;
+            }
+            const auto device = gpu_memory->GpuToCpuAddress(base);
+            if (!device) {
+                continue;
+            }
+            bool modified;
+            {
+                std::scoped_lock lock{buffer_cache.mutex};
+                modified = buffer_cache.IsRegionGpuModified(*device, window);
+            }
+            if (modified) {
+                gpu_memory->FlushRegion(base, window, VideoCommon::CacheType::BufferCache);
+            }
+        }
+    }
 }
 
 } // namespace Vulkan

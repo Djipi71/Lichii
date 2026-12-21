@@ -358,6 +358,11 @@ public:
     /// GPURender: the images, the descriptors and the binding, from `view`.
     bool ConfigureRender(BackHalf& half, Tegra::Engines::Maxwell3D& view);
 
+    /// Test (EDEN_NX2_HANDLE_DOWNLOAD=2): writes out to guest memory the storage buffers its
+    /// texture handle programs read that the GPU wrote, before the draw takes the cache locks
+    /// (waiting for GPURender with them held stalls it).
+    void FlushHandleTables();
+
     bool Configure(bool is_indexed, std::optional<PreparedBinding>* deferred = nullptr) {
         return configure_func(this, is_indexed, deferred);
     }
