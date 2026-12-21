@@ -768,7 +768,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                             std::getenv("EDEN_NX2_CB24_TRACE") != nullptr ||
                             std::getenv("EDEN_NX2_TRACE_VS") != nullptr ||
                             std::getenv("EDEN_NX2_SKIP_VS") != nullptr ||
-                            std::getenv("EDEN_NX2_RT_TRACE") != nullptr;
+                            std::getenv("EDEN_NX2_RT_TRACE") != nullptr ||
+                            std::getenv("EDEN_NX2_GBUF_TRACE") != nullptr;
     {
         const char* const value = std::getenv("EDEN_NX2_RESETFIX");
         indirect_reset_enabled = !value || std::string_view{value} != "0";
@@ -2155,7 +2156,7 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count) {
         for (const char* name :
              {"EDEN_NX2_FRAME_DUMP", "EDEN_NATIVE_DRAW_CAPTURE", "EDEN_NX2_CB24_TRACE",
               "EDEN_NX2_TRACE_VS", "EDEN_NX2_SKIP_VS", "EDEN_NX2_RT_TRACE", "EDEN_NX2_WINDOW_TRACE",
-              "EDEN_NX2_PENDING_WRITE_TRACE", "EDEN_NX2_NO_MESH", "EDEN_NX2_NO_MESH_FILE"}) {
+              "EDEN_NX2_GBUF_TRACE", "EDEN_NX2_PENDING_WRITE_TRACE", "EDEN_NX2_NO_MESH", "EDEN_NX2_NO_MESH_FILE"}) {
             if (std::getenv(name) != nullptr) {
                 return true;
             }
@@ -2685,6 +2686,47 @@ bool RasterizerVulkan::RunDrawDebugHooks(bool is_indexed) {
         const u64 vs = (u64{regs.pipelines[1].reserved[0] & 0xff} << 32) | regs.pipelines[1].reserved[1];
         if (std::find(skip_list.begin(), skip_list.end(), vs) != skip_list.end()) {
             return true;
+        }
+    }
+    // EDEN_NX2_GBUF_TRACE: draws into several targets whose second is A8B8G8R8_SRGB (Monster
+    // Hunter Stories 3's G-buffer, whose colour targets stay black): their target mapping,
+    // colour masks and blending, once per shader pair (debug aid).
+    if (static const bool trace = std::getenv("EDEN_NX2_GBUF_TRACE") != nullptr; trace) {
+        const auto& regs = maxwell3d->regs;
+        const u32 count = std::min<u32>(regs.rt_control.count, Maxwell::NumRenderTargets);
+        if (count >= 2 && regs.rt[regs.rt_control.Map(1)].format == Tegra::RenderTargetFormat::A8B8G8R8_SRGB) {
+            static std::mutex seen_mutex;
+            static std::set<std::pair<u64, u64>> seen;
+            const u64 vs = (u64{regs.pipelines[1].reserved[0] & 0xff} << 32) | regs.pipelines[1].reserved[1];
+            const u64 ps = (u64{regs.pipelines[5].reserved[0] & 0xff} << 32) | regs.pipelines[5].reserved[1];
+            std::scoped_lock lock{seen_mutex};
+            if (seen.size() < 300 && seen.emplace(vs, ps).second) {
+                std::string targets;
+                for (u32 i = 0; i < count; ++i) {
+                    const u32 index = regs.rt_control.Map(i);
+                    const auto& rt = regs.rt[index];
+                    const auto& per = regs.blend_per_target[index];
+                    targets += fmt::format(
+                        " [out{}->rt{} {:#x} fmt={:#x} {}x{} mask={:#x} blend={} op={:#x} src={:#x} dst={:#x} "
+                        "aop={:#x} asrc={:#x} adst={:#x}]",
+                        i, index, rt.Address(), static_cast<u32>(rt.format), rt.width, rt.height,
+                        regs.color_mask[regs.color_mask_common ? 0 : index].raw,
+                        regs.blend.enable[index],
+                        static_cast<u32>(regs.blend_per_target_enabled ? per.color_op : regs.blend.color_op),
+                        static_cast<u32>(regs.blend_per_target_enabled ? per.color_source : regs.blend.color_source),
+                        static_cast<u32>(regs.blend_per_target_enabled ? per.color_dest : regs.blend.color_dest),
+                        static_cast<u32>(regs.blend_per_target_enabled ? per.alpha_op : regs.blend.alpha_op),
+                        static_cast<u32>(regs.blend_per_target_enabled ? per.alpha_source : regs.blend.alpha_source),
+                        static_cast<u32>(regs.blend_per_target_enabled ? per.alpha_dest : regs.blend.alpha_dest));
+                }
+                LOG_INFO(HW_GPU,
+                         "G-buffer draw vs={:#x} ps={:#x} rt_control={:#x} common_mask={} per_target_blend={} "
+                         "zeta={} depth_test={} depth_write={} func={:#x} alpha_test={}{}",
+                         vs, ps, regs.rt_control.count.Value() | (regs.rt_control.target0.Value() << 4),
+                         regs.color_mask_common, regs.blend_per_target_enabled, regs.zeta_enable,
+                         regs.depth_test_enable, regs.depth_write_enabled,
+                         static_cast<u32>(regs.depth_test_func), regs.alpha_test_enabled, targets);
+            }
         }
     }
     // EDEN_NX2_RT_TRACE: log the first draw to every distinct colour target (debug aid).
