@@ -25,6 +25,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #include "video_core/renderer_vulkan/vertex_repack.h"
@@ -3724,11 +3725,19 @@ void LogCopyKernelRecords(const Tegra::Engines::KeplerCompute::LaunchParams& qmd
         const u64 bytes = u64{record[4]} * 16;
         if (dst < watch_gpu + span && dst + bytes + span > watch_gpu &&
             logged.fetch_add(1, std::memory_order_relaxed) < 3000) {
+            // What the source holds now (its first 0x70 bytes), for a copy (flags bit 0).
+            std::string head;
+            if ((record[5] & 1) != 0 && src != 0) {
+                std::array<u32, 28> words{};
+                gpu_memory.ReadBlockUnsafe(src, words.data(),
+                                           (std::min<u64>)(sizeof(words), bytes));
+                head = fmt::format(" src words {:x}", fmt::join(words, " "));
+            }
             LOG_INFO(HW_GPU,
                      "Copy kernel record {}/{}: dst {:#x} src/fill {:#x} count {:#x} flags {:#x} "
-                     "words {:x} {:x}{}",
+                     "words {:x} {:x}{}{}",
                      i, records, dst, src, record[4], record[5], record[6], record[7],
-                     dst <= watch_gpu && watch_gpu < dst + bytes ? " covers the watch" : "");
+                     dst <= watch_gpu && watch_gpu < dst + bytes ? " covers the watch" : "", head);
         }
     }
 }
