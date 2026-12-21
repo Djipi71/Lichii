@@ -293,6 +293,44 @@ inline void CountMethod(u32 method, bool same) {
     }
 }
 
+/// Debug: host time (Ticks) spent in each method on this thread, while profiling.
+inline thread_local std::array<u64, 0x2000> t_method_ticks{};
+
+inline void AddMethodTicks(u32 method, u64 ticks) {
+    if (method < t_method_ticks.size()) {
+        t_method_ticks[method] += ticks;
+    }
+}
+
+/// The methods that took the most time in the window, in ms per second; clears the counts.
+inline std::string TopMethodTimes(u64 window_ticks) {
+    std::array<u32, 0x2000> order;
+    for (u32 i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    constexpr size_t top = 24;
+    std::partial_sort(order.begin(), order.begin() + top, order.end(), [](u32 a, u32 b) {
+        return t_method_ticks[a] > t_method_ticks[b];
+    });
+    std::string text;
+    u64 total = 0;
+    for (const u64 ticks : t_method_ticks) {
+        total += ticks;
+    }
+    if (total != 0) {
+        text += fmt::format(" all {:.1f} ms;", static_cast<double>(total) * 1000.0 / window_ticks);
+    }
+    for (size_t i = 0; i < top && t_method_ticks[order[i]] != 0; ++i) {
+        text += fmt::format(" {:#x} {:.1f} ms,", order[i],
+                            static_cast<double>(t_method_ticks[order[i]]) * 1000.0 / window_ticks);
+    }
+    if (!text.empty()) {
+        text.pop_back();
+    }
+    t_method_ticks.fill(0);
+    return text;
+}
+
 inline void CountDmaRead(u32 macro) {
     if (Enabled() && macro < t_dma_reads.size()) {
         ++t_dma_reads[macro];
@@ -459,6 +497,9 @@ inline void Report(const char* thread_name = "GPU thread", bool report_all_conte
     LOG_INFO(HW_GPU, "{} per second:{}", thread_name, line);
     if (const std::string methods = TopMethods(t_method_count, &t_method_same, window); !methods.empty()) {
         LOG_INFO(HW_GPU, "{} methods per second:{}", thread_name, methods);
+    }
+    if (const std::string times = TopMethodTimes(window_ticks); !times.empty()) {
+        LOG_INFO(HW_GPU, "{} method time per second:{}", thread_name, times);
     }
     if (const std::string reads = TopMethods(t_dma_reads, nullptr, window); !reads.empty()) {
         LOG_INFO(HW_GPU, "{} MME DMA reads per second by macro:{}", thread_name, reads);
