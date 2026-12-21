@@ -3689,8 +3689,8 @@ namespace {
 constexpr u64 CopyKernelKey = 0x84bcf29bcefc5e2fULL;
 constexpr u32 CopyKernelRecordsPerPart = 16;
 
-/// Debug (EDEN_NX2_WATCH_GPU): the copy kernel's records whose destination is within 4 MiB of
-/// the watched address: {destination, source or fill value, count of 16 bytes, flags}.
+/// Debug (EDEN_NX2_WATCH_GPU): the copy kernel's records whose destination is within 4 MiB (or
+/// EDEN_NX2_WATCH_MAP_SPAN) of the watched address: {destination, source or fill value, count of 16 bytes, flags}.
 void LogCopyKernelRecords(const Tegra::Engines::KeplerCompute::LaunchParams& qmd,
                           Tegra::MemoryManager& gpu_memory) {
     static const GPUVAddr watch_gpu = [] {
@@ -3700,6 +3700,11 @@ void LogCopyKernelRecords(const Tegra::Engines::KeplerCompute::LaunchParams& qmd
     if (watch_gpu == 0) {
         return;
     }
+    // EDEN_NX2_WATCH_MAP_SPAN=<hex> widens the window, as for the 216 maps.
+    static const u64 span = [] {
+        const char* value = std::getenv("EDEN_NX2_WATCH_MAP_SPAN");
+        return value != nullptr ? std::strtoull(value, nullptr, 16) : 0x400000ULL;
+    }();
     static std::atomic<u32> logged{};
     const u32 records = qmd.grid_dim_x.Value();
     for (u32 i = 0; i < records; ++i) {
@@ -3717,8 +3722,8 @@ void LogCopyKernelRecords(const Tegra::Engines::KeplerCompute::LaunchParams& qmd
         const GPUVAddr dst = record[0] | (u64{record[1]} << 32);
         const u64 src = record[2] | (u64{record[3]} << 32);
         const u64 bytes = u64{record[4]} * 16;
-        if (dst < watch_gpu + 0x400000 && dst + bytes + 0x400000 > watch_gpu &&
-            logged.fetch_add(1, std::memory_order_relaxed) < 400) {
+        if (dst < watch_gpu + span && dst + bytes + span > watch_gpu &&
+            logged.fetch_add(1, std::memory_order_relaxed) < 3000) {
             LOG_INFO(HW_GPU,
                      "Copy kernel record {}/{}: dst {:#x} src/fill {:#x} count {:#x} flags {:#x} "
                      "words {:x} {:x}{}",
