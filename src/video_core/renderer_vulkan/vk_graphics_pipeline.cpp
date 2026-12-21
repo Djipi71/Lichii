@@ -1695,13 +1695,15 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
             // Test (EDEN_NX2_HANDLE_DOWNLOAD=1): a handle table the GPU wrote holds its words in
             // the host buffer only; HandleReadback brings its first 64 KiB back to guest memory
             // without this thread waiting, so the handles read here may be a frame or so old.
-            static const bool handle_download = [] {
+            // 1: HandleReadback, without waiting. 2: a flush through the rasterizer
+            // (MemoryManager::FlushRegion), which waits but lends the back to GPURender itself.
+            static const char handle_download = [] {
                 const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
-                return value != nullptr && value[0] == '1';
+                return value != nullptr && (value[0] == '1' || value[0] == '2') ? value[0] : '\0';
             }();
             const auto storage_base_synced{[&](u32 binding) -> GPUVAddr {
                 const GPUVAddr base = storage_base(binding);
-                if (!handle_download || base == 0) {
+                if (handle_download == '\0' || base == 0) {
                     return base;
                 }
                 constexpr u64 window = 0x10000;
@@ -1716,7 +1718,9 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                              "Handle storage s{} at {:#x} (device {:#x}): GPU-modified {}",
                              binding, base, *device, modified);
                 }
-                if (modified) {
+                if (modified && handle_download == '2') {
+                    gpu_memory->FlushRegion(base, window, VideoCommon::CacheType::BufferCache);
+                } else if (modified) {
                     HandleReadback::Get().Request(gpu_memory->GetSystem(), *device, window);
                 }
                 return base;
