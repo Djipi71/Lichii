@@ -4758,7 +4758,16 @@ void GraphicsPipeline::PeekHandleTables(
     if (!enabled || maxwell3d == nullptr || gpu_memory == nullptr) {
         return;
     }
-    constexpr u64 window = 0x10000;
+    constexpr u64 max_window = 0x4000;
+    static std::atomic<u32> traced{};
+    const auto trace = [&](size_t stage, u32 binding, GPUVAddr base, u64 device, u64 window,
+                           const char* what) {
+        if (traced.fetch_add(1, std::memory_order_relaxed) < 48) {
+            LOG_INFO(Render_Vulkan,
+                     "Handle table pre-pass: stage {} s{} base {:#x} device {:#x} window {:#x}: {}",
+                     stage, binding, base, device, window, what);
+        }
+    };
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         if (!stages_present[stage] || handle_only_ssbos[stage] == 0) {
             continue;
@@ -4782,21 +4791,27 @@ void GraphicsPipeline::PeekHandleTables(
                                                                desc.cbuf_offset, read_u32) &
                                   ~GPUVAddr{0xff};
             if (base == 0) {
+                trace(stage, binding, base, 0, 0, "no address");
                 continue;
             }
             const auto device = gpu_memory->GpuToCpuAddress(base);
             if (!device) {
+                trace(stage, binding, base, 0, 0, "not mapped");
                 continue;
             }
             if (std::ranges::any_of(handle_peeks, [&](const auto& p) { return p.base == base; })) {
                 continue;
             }
-            // The window must stay in one mapping: GpuToCpuAddress maps its start only.
-            if (gpu_memory->GpuToCpuAddress(base + window - 1) != *device + window - 1) {
-                continue;
+            // The window stays where the device range is contiguous, page by page.
+            u64 window = (std::min)(max_window, 0x1000 - (base & 0xfff));
+            while (window < max_window &&
+                   gpu_memory->GpuToCpuAddress(base + window) == *device + window) {
+                window = (std::min)(max_window, window + 0x1000);
             }
             HandlePeek handle_peek{base, std::vector<u8>(window), {}};
-            if (peek(*device, window, handle_peek.bytes.data(), handle_peek.copied)) {
+            const bool peeked = peek(*device, window, handle_peek.bytes.data(), handle_peek.copied);
+            trace(stage, binding, base, *device, window, peeked ? "copied" : "not GPU-written");
+            if (peeked) {
                 static std::atomic<u32> logged{};
                 if (logged.fetch_add(1, std::memory_order_relaxed) < 32) {
                     LOG_INFO(Render_Vulkan, "Handle table at {:#x}: {} GPU-written ranges copied",
