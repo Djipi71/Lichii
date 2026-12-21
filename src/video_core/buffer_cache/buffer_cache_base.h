@@ -59,6 +59,9 @@
 
 namespace VideoCommon {
 
+/// The compute shader whose storage buffers are being bound on this thread.
+inline thread_local u64 g_binding_compute_shader = 0;
+
 using BufferId = Common::SlotId;
 
 struct Nx2ListCopyStamp {

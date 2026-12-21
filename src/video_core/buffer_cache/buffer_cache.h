@@ -2670,7 +2670,24 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
     // the mark to its own size.
     const u64 full_size = (std::max)(binding.size, binding.sparse_size);
     u64 mark = full_size;
-    if (native_pointer && is_written && binding.size != 0) {
+    // Monster Hunter Stories 3's copy kernel: each workgroup copies or fills one 32-byte record
+    // {destination, source, count of 16 bytes, flags} of c3 (c4 past 0x800 records), and its
+    // destinations are bare pointers. Marking 8 MiB from each (0x70 bytes to its character
+    // material table A) covered the material table B 64 KiB above, which the CPU fills: fences
+    // copied the GPU's zeros back over it and the characters had no color. Mark what the record
+    // writes.
+    constexpr u64 CopyKernelHash = 0xd6888957fabd7a0dULL;
+    bool copy_record = false;
+    if (native_pointer && is_written && !table_pointer && binding.size != 0 &&
+        g_binding_compute_shader == CopyKernelHash && (cbuf_index == 3 || cbuf_index == 4) &&
+        cbuf_offset % 32 == 0 && cbuf_offset + 24 <= cbufs[cbuf_index].size.Value()) {
+        const u32 count = gpu_memory->Read<u32>(ssbo_addr + 16);
+        const GPUVAddr pointer = gpu_memory->Read<u64>(ssbo_addr);
+        const u64 pad = pointer >= binding.gpu_addr ? pointer - binding.gpu_addr : 0;
+        mark = (std::min)(full_size, pad + u64{count} * 16);
+        copy_record = true;
+    }
+    if (native_pointer && is_written && binding.size != 0 && !copy_record) {
         switch (Settings::values.native_compute_write_mark.GetValue()) {
         case Settings::NativeComputeWriteMark::Auto: {
             const auto& qmd = launch_desc;
