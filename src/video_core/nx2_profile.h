@@ -294,7 +294,16 @@ inline void CountMethod(u32 method, bool same) {
 }
 
 /// Debug: host time (Ticks) spent in each method on this thread, while profiling.
-inline thread_local std::array<u64, 0x2000> t_method_ticks{};
+inline thread_local std::array<u64, 0x8000> t_method_ticks{};
+
+/// Adds the time since `start` (Ticks) to the method of an engine, on scope exit.
+struct MethodTimer {
+    u32 key;
+    u64 start;
+    MethodTimer(u32 engine, u32 method)
+        : key{(engine << 12) | (method & 0xfff)}, start{Enabled() ? Ticks() : 0} {}
+    ~MethodTimer();
+};
 
 inline void AddMethodTicks(u32 method, u64 ticks) {
     if (method < t_method_ticks.size()) {
@@ -302,9 +311,15 @@ inline void AddMethodTicks(u32 method, u64 ticks) {
     }
 }
 
+inline MethodTimer::~MethodTimer() {
+    if (start != 0) {
+        AddMethodTicks(key, Ticks() - start);
+    }
+}
+
 /// The methods that took the most time in the window, in ms per second; clears the counts.
 inline std::string TopMethodTimes(u64 window_ticks) {
-    std::array<u32, 0x2000> order;
+    static thread_local std::array<u32, 0x8000> order;
     for (u32 i = 0; i < order.size(); ++i) {
         order[i] = i;
     }
@@ -321,7 +336,7 @@ inline std::string TopMethodTimes(u64 window_ticks) {
         text += fmt::format(" all {:.1f} ms;", static_cast<double>(total) * 1000.0 / window_ticks);
     }
     for (size_t i = 0; i < top && t_method_ticks[order[i]] != 0; ++i) {
-        text += fmt::format(" {:#x} {:.1f} ms,", order[i],
+        text += fmt::format(" e{}:{:#x} {:.1f} ms,", order[i] >> 12, order[i] & 0xfff,
                             static_cast<double>(t_method_ticks[order[i]]) * 1000.0 / window_ticks);
     }
     if (!text.empty()) {

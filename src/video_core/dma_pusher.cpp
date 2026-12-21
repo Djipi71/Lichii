@@ -1247,6 +1247,8 @@ void DmaPusher::CallMethod(u32 argument) {
             subchannel->method_sink.emplace_back(dma_state.method, argument);
         } else {
             VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
+            const VideoCommon::Nx2Profile::MethodTimer method_timer{static_cast<u32>(engine_type),
+                                                                     dma_state.method};
             subchannel->ConsumeSink(system);
             subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
             subchannel->CallMethod(system, dma_state.method, argument, dma_state.is_last_call);
@@ -1325,6 +1327,8 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             VideoCommon::Nx2FastDraw::BreakUnsplit(VideoCommon::Nx2FastDraw::Reason::OtherEngine);
         }
         VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
+        const VideoCommon::Nx2Profile::MethodTimer method_timer{static_cast<u32>(engine_type),
+                                                                 dma_state.method};
         subchannel->ConsumeSink(system);
         subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
         subchannel->CallMultiMethod(system, dma_state.method, base_start, num_methods, dma_state.method_count);

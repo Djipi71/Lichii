@@ -1239,16 +1239,6 @@ void Maxwell3D::CallMethodSlow(Core::System& system, u32 method, u32 method_argu
         ASSERT(method >= MacroRegistersStart);
     }
     RecordWrite(method, method_argument, 1, is_last_call ? 1 : 2);
-    // Debug (EDEN_NX2_GPU_PROFILE): the time each method takes, nested methods included.
-    struct MethodTimer {
-        u32 method;
-        u64 start;
-        ~MethodTimer() {
-            if (start != 0) {
-                VideoCommon::Nx2Profile::AddMethodTicks(method, VideoCommon::Nx2Profile::Ticks() - start);
-            }
-        }
-    } const method_timer{method, VideoCommon::Nx2Profile::Enabled() ? VideoCommon::Nx2Profile::Ticks() : 0};
 
     // Methods after 0xE00 are special, they're actually triggers for some microcode that was
     // uploaded to the GPU during initialization.
