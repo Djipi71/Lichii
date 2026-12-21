@@ -938,6 +938,22 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         case 0xc24: case 0xe24: { // IMAD low word with a uniform multiplier or addend.
             // 0xe24 keeps the uniform addend in bits 32-37; bit 63 negates it ("RZ, RZ, -UR4").
             const bool negate_c = opcode == 0xe24 && insn.Bits(63, 1) != 0;
+            // IMAD.X Rd, RZ, Rb, URc, Pn (bit 74, Pn in bits 87-90): the high word of a 64-bit add,
+            // URc (~URc with bit 63) plus the carry predicate (Monster Hunter Stories 3).
+            if (opcode == 0xe24 && (insn.words[2] & ~0x0f8002ffU) == 0x000e0400U &&
+                !(insn.words[1] & ~(0xffU | 0x80000000U)) &&
+                (insn.Bits(24, 8) == 255 || insn.Bits(64, 8) == 255)) {
+                u32 c = operand(2, false);
+                if (negate_c) {
+                    emit(0x0400000000000000ULL | predicate | 252 | (u64{c} << 8) | (u64{0xffffffffU} << 20) | (u64{2} << 53));
+                    c = 252;
+                }
+                mov_imm(251, 1);
+                emit(0x5ca0000000000000ULL | predicate | 251 | (u64{251} << 8) | (u64{255} << 20) |
+                     (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
+                emit(base(0x5c10000000000000ULL) | (u64{c} << 8) | (u64{251} << 20));
+                break;
+            }
             if ((insn.words[2] & ~0x080002ffU) != 0x078e0000 ||
                 (insn.words[1] & ~(0xffU | (negate_c ? 0x80000000U : 0U))))
                 return fail(index, "native uniform-addend multiply mode");
