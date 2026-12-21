@@ -3688,6 +3688,45 @@ namespace {
 /// Monster Hunter Stories 3's copy kernel, and the records it binds pointers for.
 constexpr u64 CopyKernelKey = 0x84bcf29bcefc5e2fULL;
 constexpr u32 CopyKernelRecordsPerPart = 16;
+
+/// Debug (EDEN_NX2_WATCH_GPU): the copy kernel's records whose destination is within 4 MiB of
+/// the watched address: {destination, source or fill value, count of 16 bytes, flags}.
+void LogCopyKernelRecords(const Tegra::Engines::KeplerCompute::LaunchParams& qmd,
+                          Tegra::MemoryManager& gpu_memory) {
+    static const GPUVAddr watch_gpu = [] {
+        const char* value = std::getenv("EDEN_NX2_WATCH_GPU");
+        return value != nullptr ? static_cast<GPUVAddr>(std::strtoull(value, nullptr, 16)) : 0;
+    }();
+    if (watch_gpu == 0) {
+        return;
+    }
+    static std::atomic<u32> logged{};
+    const u32 records = qmd.grid_dim_x.Value();
+    for (u32 i = 0; i < records; ++i) {
+        const bool high = i >= 0x800;
+        if (high && ((qmd.const_buffer_enable_mask >> 4) & 1) == 0) {
+            break;
+        }
+        const auto& bank = qmd.const_buffer_config[high ? 4 : 3];
+        const u32 index = high ? i - 0x800 : i;
+        if ((index + 1) * 32 > bank.size.Value()) {
+            continue;
+        }
+        std::array<u32, 8> record{};
+        gpu_memory.ReadBlockUnsafe(bank.Address() + index * 32, record.data(), sizeof(record));
+        const GPUVAddr dst = record[0] | (u64{record[1]} << 32);
+        const u64 src = record[2] | (u64{record[3]} << 32);
+        const u64 bytes = u64{record[4]} * 16;
+        if (dst < watch_gpu + 0x400000 && dst + bytes + 0x400000 > watch_gpu &&
+            logged.fetch_add(1, std::memory_order_relaxed) < 400) {
+            LOG_INFO(HW_GPU,
+                     "Copy kernel record {}/{}: dst {:#x} src/fill {:#x} count {:#x} flags {:#x} "
+                     "words {:x} {:x}{}",
+                     i, records, dst, src, record[4], record[5], record[6], record[7],
+                     dst <= watch_gpu && watch_gpu < dst + bytes ? " covers the watch" : "");
+        }
+    }
+}
 } // Anonymous namespace
 
 bool RasterizerVulkan::SplitRecordDispatch() {
@@ -3706,6 +3745,14 @@ bool RasterizerVulkan::SplitRecordDispatch() {
     static constexpr u32 HighRecordsFirst = 0x800;
     auto& qmd = kepler_compute->launch_description;
     const u32 records = qmd.grid_dim_x.Value();
+    static const bool watching = std::getenv("EDEN_NX2_WATCH_GPU") != nullptr;
+    if (watching && !splitting_record_dispatch) {
+        u64 watch_key{};
+        if (pipeline_cache.CurrentComputePipeline(watch_key) != nullptr &&
+            watch_key == CopyKernelKey) {
+            LogCopyKernelRecords(qmd, *gpu_memory);
+        }
+    }
     if (records <= RecordsPerPart) {
         return false;
     }
@@ -3813,8 +3860,11 @@ bool RasterizerVulkan::TryUnlendDispatch() {
     // Monster Hunter Stories 3's copy kernel binds the pointers of its first 16 records only:
     // a dispatch of more is split into parts (SplitRecordDispatch), which runs lent. Unlent, the
     // copies of its records past the 16th were lost (the character editor's texture tables).
-    if (native_key == CopyKernelKey && qmd.grid_dim_x.Value() > CopyKernelRecordsPerPart) {
-        return lend(Lent::Hook);
+    if (native_key == CopyKernelKey) {
+        if (qmd.grid_dim_x.Value() > CopyKernelRecordsPerPart) {
+            return lend(Lent::Hook);
+        }
+        LogCopyKernelRecords(qmd, *gpu_memory);
     }
     // Ocarina of Time's hooks read the dispatch's registers and GPURender's state together.
     if (OcarinaTemporalMayRun() &&
