@@ -3,6 +3,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,6 +19,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/guest_memory.h"
+#include "common/scope_exit.h"
 #include "video_core/nx2_perf_switch.h"
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_base.h"
@@ -142,7 +144,21 @@ void MaxwellDMA::CallMultiMethod(Core::System& system, u32 method, const u32* ba
 
 void MaxwellDMA::Launch() {
     thread_local std::string perf_description;
-    const bool perf_log = VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::LogDownloads);
+    const bool log_copies = VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::LogCopies);
+    const bool perf_log = log_copies || VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::LogDownloads);
+    const auto copy_start = std::chrono::steady_clock::now();
+    SCOPE_EXIT {
+        if (log_copies) {
+            static std::atomic<u32> logged{};
+            if (logged.fetch_add(1, std::memory_order_relaxed) < 600) {
+                LOG_INFO(HW_GPU, "perf: copy {} us {}",
+                         std::chrono::duration_cast<std::chrono::microseconds>(
+                             std::chrono::steady_clock::now() - copy_start)
+                             .count(),
+                         perf_description);
+            }
+        }
+    };
     if (perf_log) {
         const auto& sp = regs.src_params;
         const auto& dp = regs.dst_params;

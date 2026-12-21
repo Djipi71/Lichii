@@ -24,7 +24,8 @@ enum Bit : u32 {
     SkipCompute = 1u << 4,         ///< RasterizerVulkan::DispatchCompute dispatches nothing
     SkipUploadFlush = 1u << 5,     ///< Image uploads do not download overlapping GPU images
     SkipDmaFlush = 1u << 6,        ///< DMA engine reads do not download GPU images
-    LogDownloads = 1u << 8,        ///< Log the images TextureCache::DownloadMemory downloads
+    LogDownloads = 1u << 8,
+    LogCopies = 1u << 9,           ///< Log DMA launches and 2D blits with their host time        ///< Log the images TextureCache::DownloadMemory downloads
 };
 
 /// The image whose upload (TextureCache::RefreshContents) runs on this thread, if any.

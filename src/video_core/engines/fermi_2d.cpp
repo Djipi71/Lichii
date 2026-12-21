@@ -3,6 +3,8 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
+#include <chrono>
 #include <mutex>
 #include <set>
 #include <cstdlib>
@@ -11,6 +13,7 @@
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/engines/sw_blitter/blitter.h"
+#include "common/scope_exit.h"
 #include "video_core/nx2_perf_switch.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
@@ -165,7 +168,31 @@ void Fermi2D::Blit() {
     }
 
     memory_manager.FlushCaching();
+    const auto blit_start = std::chrono::steady_clock::now();
+    bool blit_accelerated = true;
+    SCOPE_EXIT {
+        if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::LogCopies)) {
+            static std::atomic<u32> logged{};
+            if (logged.fetch_add(1, std::memory_order_relaxed) < 600) {
+                LOG_INFO(HW_GPU,
+                         "perf: blit {} us accel {} src {:#x} {}x{} fmt {:#x} {} dst {:#x} {}x{} "
+                         "fmt {:#x} {} rect {},{}-{},{} -> {},{}-{},{} filter {}",
+                         std::chrono::duration_cast<std::chrono::microseconds>(
+                             std::chrono::steady_clock::now() - blit_start)
+                             .count(),
+                         blit_accelerated, src.Address(), src.width, src.height,
+                         static_cast<u32>(src.format),
+                         src.linear == MemoryLayout::Pitch ? "pitch" : "block", regs.dst.Address(),
+                         regs.dst.width, regs.dst.height, static_cast<u32>(regs.dst.format),
+                         regs.dst.linear == MemoryLayout::Pitch ? "pitch" : "block",
+                         config.src_x0, config.src_y0, config.src_x1, config.src_y1,
+                         config.dst_x0, config.dst_y0, config.dst_x1, config.dst_y1,
+                         static_cast<u32>(config.filter));
+            }
+        }
+    };
     if (!rasterizer->AccelerateSurfaceCopy(src, regs.dst, config)) {
+        blit_accelerated = false;
         std::pair<GPUVAddr, size_t> written_native{};
         if (sw_blitter->Blit(src, regs.dst, config, &written_native) && written_native.second > 0) {
             memory_manager.FlushCaching();
