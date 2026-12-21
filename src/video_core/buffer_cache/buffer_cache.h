@@ -17,6 +17,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -6576,9 +6577,21 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
                              asked_reaches;
         const bool reaches = watch_device && binding.device_addr <= *watch_device &&
                              *watch_device < binding.device_addr + binding.size;
-        if (is_near || reaches) {
+        // Bindings that reach the watch get their own budget, once per shader and address:
+        // the near ones (the copy kernel's, every frame) used up the shared one within seconds.
+        bool log_it = false;
+        if (reaches || asked_reaches) {
+            static std::mutex seen_mutex;
+            static std::set<std::pair<u64, GPUVAddr>> seen;
+            std::scoped_lock seen_lock{seen_mutex};
+            log_it = seen.size() < 2000 &&
+                     seen.emplace(compute ? g_watch_compute_hash : 0, binding.gpu_addr).second;
+        } else if (is_near) {
             static std::atomic<u32> watched{};
-            if (watched.fetch_add(1, std::memory_order_relaxed) < 300) {
+            log_it = watched.fetch_add(1, std::memory_order_relaxed) < 300;
+        }
+        if (log_it) {
+            {
                 LOG_INFO(HW_GPU,
                          "Watch {:#x} (device {:#x}): written {} binding (shader {:016x} program {:#x} slot {}) "
                          "gpu {:#x}+{:#x} device "
@@ -6604,6 +6617,21 @@ TextureBufferBinding BufferCache<P>::GetTextureBufferBinding(GPUVAddr gpu_addr, 
                                                              PixelFormat format) {
     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
     TextureBufferBinding binding;
+    // Debug (EDEN_NX2_WATCH_GPU): texture buffers that cover the watched address.
+    static const GPUVAddr watch_gpu = [] {
+        const char* value = std::getenv("EDEN_NX2_WATCH_GPU");
+        return value != nullptr ? static_cast<GPUVAddr>(std::strtoull(value, nullptr, 16)) : 0;
+    }();
+    if (watch_gpu != 0 && gpu_addr <= watch_gpu && watch_gpu < gpu_addr + size) {
+        static std::mutex seen_mutex;
+        static std::set<std::pair<u64, GPUVAddr>> seen;
+        std::scoped_lock seen_lock{seen_mutex};
+        if (seen.size() < 500 && seen.emplace(g_watch_compute_hash, gpu_addr).second) {
+            LOG_INFO(HW_GPU, "Watch {:#x}: texture buffer gpu {:#x}+{:#x} format {} covers it "
+                             "(last compute shader {:016x})",
+                     watch_gpu, gpu_addr, size, static_cast<u32>(format), g_watch_compute_hash);
+        }
+    }
     if (!device_addr || size == 0) {
         binding.device_addr = 0;
         binding.size = 0;
