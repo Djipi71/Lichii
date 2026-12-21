@@ -1949,6 +1949,35 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // 3D (5, as in Orchid) reads x, y, z from three consecutive registers. Bits 77-80 are
             // the memory order: 7 strong GPU or 10 strong system, both device-coherent on the host.
             const u32 mode = insn.words[2] & ~(0x03800000U | (register_handle ? 0xffU : 0U));
+            const u32 operation = insn.Bits(87, 3);
+            if (!register_handle && (mode == 0x0010e400 || mode == 0x00114400) &&
+                (operation == 1 || operation == 2) && dimension == 3 && binding < 18 &&
+                offset <= 0x1fff && !insn.Bits(59, 2) && !(data & 1) && data + 2 <= reserved &&
+                coordinate + 2 <= reserved && (native_predicate & 7) != 6) {
+                // SURED.U64.MIN/MAX on a 2D surface (bits 73-75 = 2; Monster Hunter Stories 3's
+                // characters). Maxwell has no 64-bit surface reduction: the texel (two 32-bit
+                // channels) is read, compared as one 64-bit value in P6 and written back when the
+                // operand wins. Not atomic: threads hitting the same texel at once can race.
+                if (!bind_texture_buffer(binding))
+                    return fail(index, "native surface descriptor buffer conflict");
+                const u32 compare = operation == 2 ? 4U : 1U; // GT for MAX, LT for MIN
+                const u64 surface = (u64{3} << 20) | (u64{dimension} << 33) | (u64{offset} << 36) | (u64{1} << 51);
+                save_predicate(1U << 6);
+                emit(0xef98000000000000ULL | predicate | (u64{1} << 8)); // MEMBAR.GL
+                emit(0xeb00000000000000ULL | predicate | 250 | (u64{coordinate} << 8) | surface);
+                emit(0x5b60000000070000ULL | 7 | (u64{6} << 3) | (u64{255} << 8) | (u64{255} << 20) |
+                     (u64{7} << 39) | (u64{5} << 49)); // P6 = false
+                emit(0x5b60000000000000ULL | predicate | 7 | (u64{6} << 3) | (u64{data} << 8) |
+                     (u64{250} << 20) | (u64{7} << 39) | (u64{compare} << 49));
+                emit(0x5b60000000000000ULL | predicate | 7 | (u64{6} << 3) | (u64{data + 1} << 8) |
+                     (u64{251} << 20) | (u64{6} << 39) | (u64{2} << 49));
+                emit(0x5b60000000000000ULL | predicate | 7 | (u64{6} << 3) | (u64{data + 1} << 8) |
+                     (u64{251} << 20) | (u64{6} << 39) | (u64{1} << 45) | (u64{compare} << 49));
+                emit(0xeb20000000060000ULL | data | (u64{coordinate} << 8) | surface);
+                emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+                restore_predicate(1U << 6);
+                break;
+            }
             if ((mode != 0x0010e000 && mode != 0x00114000) ||
                 (dimension != 1 && dimension != 3 && dimension != 5 &&
                  (dimension != 4 || register_handle)) ||
