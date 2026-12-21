@@ -3708,6 +3708,27 @@ void LogCopyKernelRecords(const Tegra::Engines::KeplerCompute::LaunchParams& qmd
     }();
     static std::atomic<u32> logged{};
     const u32 records = qmd.grid_dim_x.Value();
+    // EDEN_NX2_WATCH_COPY_ALL=1: every record of a dispatch that has one in the window, so the
+    // whole layout of its destinations shows (the first 30 such dispatches).
+    static const bool copy_all = [] {
+        const char* value = std::getenv("EDEN_NX2_WATCH_COPY_ALL");
+        return value != nullptr && value[0] == '1';
+    }();
+    bool whole_dispatch = false;
+    if (copy_all) {
+        static std::atomic<u32> dispatches{};
+        for (u32 i = 0; i < records && i < 0x800; ++i) {
+            const auto& bank = qmd.const_buffer_config[3];
+            if ((i + 1) * 32 > bank.size.Value()) {
+                break;
+            }
+            const GPUVAddr dst = gpu_memory.Read<u64>(bank.Address() + i * 32);
+            if (dst < watch_gpu + span && dst + span > watch_gpu) {
+                whole_dispatch = dispatches.fetch_add(1, std::memory_order_relaxed) < 30;
+                break;
+            }
+        }
+    }
     for (u32 i = 0; i < records; ++i) {
         const bool high = i >= 0x800;
         if (high && ((qmd.const_buffer_enable_mask >> 4) & 1) == 0) {
@@ -3723,8 +3744,8 @@ void LogCopyKernelRecords(const Tegra::Engines::KeplerCompute::LaunchParams& qmd
         const GPUVAddr dst = record[0] | (u64{record[1]} << 32);
         const u64 src = record[2] | (u64{record[3]} << 32);
         const u64 bytes = u64{record[4]} * 16;
-        if (dst < watch_gpu + span && dst + bytes + span > watch_gpu &&
-            logged.fetch_add(1, std::memory_order_relaxed) < 3000) {
+        if ((whole_dispatch || (dst < watch_gpu + span && dst + bytes + span > watch_gpu)) &&
+            logged.fetch_add(1, std::memory_order_relaxed) < 12000) {
             // What the source holds now (its first 0x70 bytes), for a copy (flags bit 0).
             std::string head;
             if ((record[5] & 1) != 0 && src != 0) {
