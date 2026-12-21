@@ -4777,7 +4777,23 @@ void RasterizerVulkan::FlushGpuWrittenCommandListPages(std::span<const DAddr> pa
 
 bool RasterizerVulkan::PeekGpuWritten(DAddr addr, u64 size, u8* out,
                                       std::vector<std::pair<u64, u64>>& copied) {
-    RENDER_LEND_RESULT(PeekGpuWritten(addr, size, out, copied))
+    // Most draws find nothing GPU-written: only those lend the back to GPURender.
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        if (!buffer_cache.IsRegionGpuModified(addr, size)) {
+            return false;
+        }
+    }
+    static std::atomic<u32> logged{};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+        LOG_INFO(Render_Vulkan, "Peeking GPU-written handle table at device {:#x}", addr);
+    }
+    RENDER_LEND_RESULT(PeekGpuWrittenLent(addr, size, out, copied))
+    return PeekGpuWrittenLent(addr, size, out, copied);
+}
+
+bool RasterizerVulkan::PeekGpuWrittenLent(DAddr addr, u64 size, u8* out,
+                                          std::vector<std::pair<u64, u64>>& copied) {
     std::scoped_lock lock{buffer_cache.mutex};
     return buffer_cache.PeekGpuWritten(addr, size, out, copied);
 }
