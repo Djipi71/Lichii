@@ -694,6 +694,12 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
             // game rewrites every frame in a ring that a GPU pass once wrote) keep guest memory:
             // a handle-only table is never bound, so its buffer lacks the CPU's bytes.
             const auto add = [&](DAddr lower, DAddr upper) {
+                // The tracker's ranges are whole pages: keep the part inside the peek.
+                lower = (std::max)(lower, start);
+                upper = (std::min)(upper, end);
+                if (lower >= upper) {
+                    return;
+                }
                 const BufferCopy copy{
                     .src_offset = lower - buffer.CpuAddr(),
                     .dst_offset = total_size_bytes,
