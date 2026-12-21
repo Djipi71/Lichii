@@ -120,9 +120,21 @@ void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
     const u32 operation = argument & 3;
     const bool one_word = (argument >> 28) & 1;
     static u32 logged{};
-    if (logged++ < 32) {
-        LOG_INFO(HW_GPU, "Native compute report semaphore {:#x} = {:#x}, control {:#x}", address,
-                 payload, argument);
+    // Debug: the first releases, then each new address, with the registers around A-D (where a
+    // game that never sets A-B put the address shows).
+    static std::vector<GPUVAddr> addresses;
+    const bool new_address = addresses.size() < 64 &&
+                             std::find(addresses.begin(), addresses.end(), address) == addresses.end();
+    if (new_address) {
+        addresses.push_back(address);
+    }
+    if (logged++ < 8 || new_address) {
+        LOG_INFO(HW_GPU,
+                 "Native compute report semaphore {:#x} = {:#x}, control {:#x} (release {}); "
+                 "registers 0x6b0-0x6cf: {:08x}",
+                 address, payload, argument, logged,
+                 fmt::join(native_registers.begin() + 0x6b0, native_registers.begin() + 0x6d0,
+                           " "));
     }
     if (operation != 0 && operation != 2) {
         LOG_WARNING(HW_GPU, "Native compute report semaphore operation {} not supported", operation);
