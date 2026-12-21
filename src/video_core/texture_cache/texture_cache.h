@@ -4481,6 +4481,92 @@ void TextureCache<P>::PopAsyncFlushes() {
 }
 
 template <class P>
+const char* TextureCache<P>::DmaCopyWholeImage(GPUVAddr src_addr, GPUVAddr dst_addr, u64 size) {
+    VideoCommon::GpuSplit::RenderOwned("TextureCache::DmaCopyWholeImage");
+    if (!channel_state) {
+        return "no channel";
+    }
+    constexpr ImageFlagBits excluded =
+        ImageFlagBits::Remapped | ImageFlagBits::CompactLayers | ImageFlagBits::UnwrittenSparse |
+        ImageFlagBits::Unbacked | ImageFlagBits::SparseTiles | ImageFlagBits::SparseLayers |
+        ImageFlagBits::StreamedLayers | ImageFlagBits::Converted | ImageFlagBits::IsDecoding;
+    // The newest single-level 2D image that starts at the address and spans exactly the copy.
+    const auto find = [&](GPUVAddr address) {
+        ImageId found{};
+        ForEachImageInRegionGPU(current_address_space, address, size,
+                                [&](ImageId id, Image& image) {
+                                    const ImageInfo& info = image.info;
+                                    if (image.gpu_addr != address ||
+                                        image.guest_size_bytes != size ||
+                                        info.type != ImageType::e2D ||
+                                        info.resources.levels != 1 ||
+                                        info.resources.layers != 1 || info.num_samples != 1 ||
+                                        True(image.flags & excluded)) {
+                                        return;
+                                    }
+                                    if (!found || image.modification_tick >
+                                                      slot_images[found].modification_tick) {
+                                        found = id;
+                                    }
+                                });
+        return found;
+    };
+    const ImageId dst_id = find(dst_addr);
+    if (!dst_id) {
+        return "no image at the destination";
+    }
+    const ImageId src_id = find(src_addr);
+    if (!src_id) {
+        return "no image at the source";
+    }
+    if (src_id == dst_id) {
+        return "same image";
+    }
+    Image& dst = slot_images[dst_id];
+    Image& src = slot_images[src_id];
+    if (src.info.format != dst.info.format || src.info.size != dst.info.size ||
+        src.info.block != dst.info.block || src.info.native_tiling != dst.info.native_tiling ||
+        True((src.flags ^ dst.flags) & ImageFlagBits::Rescaled)) {
+        return "different shapes";
+    }
+    // Every other image over the destination must be an alias the cache keeps in step from the
+    // destination's newer modification; any other one would keep the bytes the copy replaces.
+    bool others = false;
+    ForEachImageInRegionGPU(current_address_space, dst_addr, size, [&](ImageId id, Image&) {
+        if (id != dst_id && std::ranges::none_of(dst.aliased_images, [id](const AliasedImage& a) {
+                return a.id == id;
+            })) {
+            others = true;
+        }
+    });
+    if (others) {
+        return "other images over the destination";
+    }
+    runtime.FlushDeferredClear();
+    PrepareImage(src_id, false, false);
+    PrepareImage(dst_id, true, true);
+    const ImageCopy copy{
+        .src_subresource = {.base_level = 0, .base_layer = 0, .num_layers = 1},
+        .dst_subresource = {.base_level = 0, .base_layer = 0, .num_layers = 1},
+        .src_offset = {0, 0, 0},
+        .dst_offset = {0, 0, 0},
+        .extent = {src.info.size.width, src.info.size.height, 1},
+    };
+    CopyImage(dst_id, src_id, std::vector<ImageCopy>{copy});
+    // Debug: the first copy into or from each image, and later its deletion (crash hunt).
+    for (const ImageId id : {src_id, dst_id}) {
+        if (dma_copied_images.insert(id.index).second) {
+            const Image& image = slot_images[id];
+            LOG_INFO(HW_GPU, "DMA GPU copy image id={} gpu={:#x} {}x{} fmt={} flags={:#x} ({})",
+                     id.index, image.gpu_addr, image.info.size.width, image.info.size.height,
+                     static_cast<u32>(image.info.format), static_cast<u32>(image.flags),
+                     id == dst_id ? "destination" : "source");
+        }
+    }
+    return nullptr;
+}
+
+template <class P>
 ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
                                     const Tegra::DMA::ImageCopy& copy_info,
                                     const Tegra::DMA::BufferOperand& buffer_operand,
@@ -7495,6 +7581,18 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     ImageBase& image = slot_images[image_id];
     ++images_deleted;
     ++churn.deleted;
+    if (!dma_copied_images.empty() && dma_copied_images.erase(image_id.index) != 0) {
+        LOG_INFO(HW_GPU, "DMA GPU copy image id={} gpu={:#x} deleted: reason {} immediate {} "
+                         "flags={:#x} tick {}",
+                 image_id.index, image.gpu_addr, trace_delete_reason, immediate_delete,
+                 static_cast<u32>(image.flags), [&] {
+                     if constexpr (requires { runtime.CurrentTick(); }) {
+                         return runtime.CurrentTick();
+                     } else {
+                         return u64{0};
+                     }
+                 }());
+    }
     {
         if (TextureCacheTrace()) {
             LOG_WARNING(HW_GPU,

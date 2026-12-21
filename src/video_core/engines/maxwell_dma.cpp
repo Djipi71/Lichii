@@ -3,6 +3,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <chrono>
 #include <algorithm>
 #include <array>
@@ -591,6 +592,32 @@ void MaxwellDMA::CopyBlockLinearToBlockLinear() {
         regs.line_count >= src.height && src.depth <= 1 && src_size == dst_size &&
         NativeTilingAt(regs.offset_in, src_size) == NativeTilingAt(regs.offset_out, dst_size)) {
         const bool dst_native = NativeTilingAt(regs.offset_out, dst_size);
+        // Both surfaces cached as images (title 1's shadow maps): copy them on the host GPU. The
+        // images must share their tiling, so the guest layout of the bytes does not matter.
+        // Opt-in (EDEN_NX2_GPU_DMA_COPY=1) until the device loss it causes when Monster Hunter
+        // Stories 3 leaves the character editor is understood.
+        static const bool gpu_copy = [] {
+            const char* value = std::getenv("EDEN_NX2_GPU_DMA_COPY");
+            return value != nullptr && value[0] == '1';
+        }();
+        if (gpu_copy && !VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::NoGpuDmaCopy)) {
+            memory_manager.FlushCaching();
+            const char* const refused =
+                rasterizer->AccessAccelerateDMA().ImageToImage(regs.offset_in, regs.offset_out,
+                                                               dst_size);
+            if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::LogCopies)) {
+                static std::atomic<u32> logged{};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 100) {
+                    LOG_INFO(HW_GPU, "perf: DMA image copy {:#x} -> {:#x} {:#x} bytes native {}: {}",
+                             static_cast<GPUVAddr>(regs.offset_in),
+                             static_cast<GPUVAddr>(regs.offset_out), dst_size, dst_native,
+                             refused ? refused : "on the GPU");
+                }
+            }
+            if (refused == nullptr) {
+                return;
+            }
+        }
         {
             Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead>
                 tmp_read_buffer(memory_manager, regs.offset_in, src_size, &read_buffer);

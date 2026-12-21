@@ -20,6 +20,7 @@
 #include <utility>
 // TODO: find out which don't require stable iters
 #include <unordered_map>
+#include <unordered_set>
 #include "video_core/page_filter.h"
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
@@ -237,6 +238,8 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
     /// Why the next DeleteImage happens, for EDEN_NX2_TC_TRACE: the collector (and its mode),
     /// an unmap or a join. Read and reset by DeleteImage.
     const char* trace_delete_reason = "other";
+    /// Debug: images DmaCopyWholeImage copied into or from, to log their deletion (crash hunt).
+    std::unordered_set<u32> dma_copied_images;
     /// The collector's deleted image: its flags before UnregisterImage cleared BadOverlap, and
     /// whether its contents were written back to guest memory. Read and reset by DeleteImage.
     u32 trace_delete_flags{};
@@ -439,6 +442,9 @@ public:
     [[nodiscard]] const void* GpuMemoryKey() const noexcept {
         return gpu_memory;
     }
+    [[nodiscard]] Tegra::MemoryManager* GpuMemory() const noexcept {
+        return gpu_memory;
+    }
     using ImageSnapshot = typename DescriptorTable<Tegra::Texture::TICEntry, ImageViewId>::Snapshot;
 
     [[nodiscard]] bool CaptureGraphicsImages(std::span<const ImageViewInOut> views,
@@ -612,6 +618,10 @@ public:
 
     /// Pop asynchronous downloads
     void PopAsyncFlushes();
+
+    /// A DMA copy of the whole image at `src_addr` over the whole image of the same shape at
+    /// `dst_addr`: copied on the host GPU when both are cached. nullptr when it was, or why not.
+    [[nodiscard]] const char* DmaCopyWholeImage(GPUVAddr src_addr, GPUVAddr dst_addr, u64 size);
 
     [[nodiscard]] ImageId DmaImageId(const Tegra::DMA::ImageOperand& operand,
                                      const Tegra::DMA::ImageCopy& copy_info,
