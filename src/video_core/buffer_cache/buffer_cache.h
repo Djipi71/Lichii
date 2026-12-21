@@ -6477,10 +6477,10 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         const GPUVAddr near_begin = watch_gpu - (std::min)(watch_gpu, GPUVAddr{0x400000});
         const GPUVAddr near_end = watch_gpu + 0x400000;
         const auto watch_device = gpu_memory->GpuToCpuAddress(watch_gpu);
-        const bool near = binding.gpu_addr < near_end && binding.gpu_addr + binding.size > near_begin;
+        const bool is_near = binding.gpu_addr < near_end && binding.gpu_addr + binding.size > near_begin;
         const bool reaches = watch_device && binding.device_addr <= *watch_device &&
                              *watch_device < binding.device_addr + binding.size;
-        if (near || reaches) {
+        if (is_near || reaches) {
             static std::atomic<u32> watched{};
             if (watched.fetch_add(1, std::memory_order_relaxed) < 300) {
                 LOG_INFO(HW_GPU,
