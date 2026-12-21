@@ -677,6 +677,7 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
         boost::container::small_vector<Peek, 8> staged;
         boost::container::small_vector<Peek, 8> mapped;
         u64 total_size_bytes = 0;
+        const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
         ForEachBufferInRange(device_addr, size, [&](BufferId buffer_id, Buffer& buffer) {
             const DAddr start = (std::max)(device_addr, buffer.CpuAddr());
             const DAddr end =
@@ -688,7 +689,11 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
             if constexpr (has_mapped) {
                 is_mapped = !buffer.Mapped().empty();
             }
-            gpu_modified_ranges.ForEachInRange(start, end - start, [&](DAddr lower, DAddr upper) {
+            // Only the pages the GPU wrote last: as DownloadMemoryForRead, the memory tracker's
+            // download ranges within the GPU-modified ones. Pages the CPU wrote since (a table the
+            // game rewrites every frame in a ring that a GPU pass once wrote) keep guest memory:
+            // a handle-only table is never bound, so its buffer lacks the CPU's bytes.
+            const auto add = [&](DAddr lower, DAddr upper) {
                 const BufferCopy copy{
                     .src_offset = lower - buffer.CpuAddr(),
                     .dst_offset = total_size_bytes,
@@ -700,7 +705,32 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
                 }
                 staged.push_back({buffer_id, copy});
                 total_size_bytes += Common::AlignUp(upper - lower, 64);
-            });
+            };
+            memory_tracker.ForEachDownloadRange(
+                start, end - start, false, [&](u64 range_addr, u64 range_size) {
+                    gpu_modified_ranges.ForEachInRange(
+                        range_addr, range_size, [&](DAddr lower, DAddr upper) {
+                            DAddr run = lower;
+                            for (DAddr page = lower; page < upper;) {
+                                const DAddr page_end = (std::min)(
+                                    upper, Common::AlignDown(page, Core::DEVICE_PAGESIZE) +
+                                               Core::DEVICE_PAGESIZE);
+                                const bool cpu_newer =
+                                    memory_tracker.IsRegionCpuModified(page, page_end - page) ||
+                                    cpu_written.Intersects(page, page_end - page);
+                                if (cpu_newer) {
+                                    if (run < page) {
+                                        add(run, page);
+                                    }
+                                    run = page_end;
+                                }
+                                page = page_end;
+                            }
+                            if (run < upper) {
+                                add(run, upper);
+                            }
+                        });
+                });
         });
         if (staged.empty() && mapped.empty()) {
             return false;
