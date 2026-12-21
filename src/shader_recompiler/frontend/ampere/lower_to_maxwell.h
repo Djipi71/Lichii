@@ -1755,6 +1755,20 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 (u64{1} << 48) | (u64{operation} << 52));
             break;
         }
+        case 0x3a9: { // ATOMG.E.CAS.STRONG.GPU U32 at a 64-bit register address plus an offset.
+            // Rb (32-39) is compared with the word, Rc (64-71) is stored on a match. Maxwell
+            // ATOM.CAS takes the pair in Rb, Rb+1: they are copied to R250, R251.
+            const u32 address = insn.Bits(24, 8);
+            const s32 offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
+            if ((insn.words[2] & ~0xffU) != 0x001ee100 || (address & 1) || address >= 246 ||
+                offset < -0x80000 || offset > 0x7ffff)
+                return fail(index, "native global compare-and-swap mode");
+            emit(0x5c98000000000000ULL | predicate | 250 | (u64{insn.Bits(32, 8)} << 20) | (u64{15} << 39));
+            emit(0x5c98000000000000ULL | predicate | 251 | (u64{insn.Bits(64, 8)} << 20) | (u64{15} << 39));
+            emit(0xeef0000000000000ULL | predicate | dest | (u64{address} << 8) | (u64{250} << 20) |
+                (u64{static_cast<u32>(offset) & 0xfffff} << 28) | (u64{1} << 48));
+            break;
+        }
         case 0x9a8: { // ATOMG.E.<op>.STRONG.GPU U32 through a uniform pointer plus an offset.
             // The operation (bits 87-90: ADD, MIN, MAX, INC, DEC, AND, OR, XOR, EXCH) is Maxwell
             // ATOM's (bits 52-55); Monster Hunter Stories 3 uses OR.
