@@ -1349,6 +1349,7 @@ private:
     u64 m_tile_maps{};
     u64 m_tile_unmaps{};
     u64 m_tile_kept{}; ///< Maps into GPU-only regions that keep their own memory, left out
+    u64 m_gpu_only_maps_logged{};
     u64 m_lazy_kept_logged{}; ///< Debug: left-out maps into lazy GPU-only regions logged
     u64 m_destroy_leftovers{}; ///< GPU ranges 102 unmapped besides the memory's own address
     u64 m_tile_bytes{}; ///< Sparse region pages a tile maps right now
@@ -1519,6 +1520,18 @@ private:
                 }
                 return;
             }
+        }
+        // Debug (EDEN_NX2_LOG_HANDLES=1): which of the game's memory each GPU-only range shows.
+        static const bool log_maps = [] {
+            const char* value = std::getenv("EDEN_NX2_LOG_HANDLES");
+            return value != nullptr && value[0] == '1';
+        }();
+        if (log_maps && ++m_gpu_only_maps_logged <= 400) {
+            LOG_INFO(Service,
+                     "nx2:gpu 216 GPU-only map [{:#x}, +{:#x}] in region {:#x} (lazy {}) -> memory "
+                     "{} offset {:#x} = CPU {:#x}",
+                     gpu_address, size, region, is_lazy_gpu_only, request.memory_handle,
+                     request.offset, memory->second.address + request.offset);
         }
         DropGpuOnlyTiles(gpu_address, size, false);
         registry.MapAt(gpu_address, memory->second.address + request.offset, size);

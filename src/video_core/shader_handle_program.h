@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <span>
@@ -34,7 +35,7 @@ struct CbufBinding {
 inline thread_local GPUVAddr traced_storage_base{};
 
 /// Shader::EvaluateHandleProgram, which with EDEN_NX2_LOG_HANDLES=1 also logs, the first time
-/// each program gives each result (up to 300 lines), the program and every word it read.
+/// each program gives each result (up to 120 lines every 10 s), the program and every word it read.
 template <typename ReadCbuf, typename ReadStorage, typename ReadGlobal>
 std::optional<u32> TracedHandleProgram(std::span<const u32> code, ReadCbuf&& read_cbuf,
                                        ReadStorage&& read_storage, u32 element,
@@ -43,8 +44,24 @@ std::optional<u32> TracedHandleProgram(std::span<const u32> code, ReadCbuf&& rea
         const char* value = std::getenv("EDEN_NX2_LOG_HANDLES");
         return value != nullptr && value[0] == '1';
     }();
+    // Up to 120 lines per 10 s window: the seen set starts again each window, so what the
+    // programs read later (a menu reached after the title screen) is logged too.
     static std::atomic<int> lines{};
-    if (!enabled || lines.load(std::memory_order_relaxed) >= 300) {
+    static std::atomic<s64> window{-1};
+    if (!enabled) {
+        return Shader::EvaluateHandleProgram(code, read_cbuf, read_storage, element, read_global);
+    }
+    const s64 now_window = std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count() /
+                           10;
+    bool new_window = false;
+    if (s64 old = window.load(std::memory_order_relaxed);
+        old != now_window && window.compare_exchange_strong(old, now_window)) {
+        lines.store(0, std::memory_order_relaxed);
+        new_window = true;
+    }
+    if (lines.load(std::memory_order_relaxed) >= 120) {
         return Shader::EvaluateHandleProgram(code, read_cbuf, read_storage, element, read_global);
     }
     std::string reads;
@@ -76,11 +93,14 @@ std::optional<u32> TracedHandleProgram(std::span<const u32> code, ReadCbuf&& rea
     static std::unordered_map<u64, bool> seen;
     {
         std::scoped_lock lock{mutex};
+        if (new_window) {
+            seen.clear();
+        }
         if (!seen.emplace(key, true).second) {
             return result;
         }
     }
-    if (lines.fetch_add(1, std::memory_order_relaxed) >= 300) {
+    if (lines.fetch_add(1, std::memory_order_relaxed) >= 120) {
         return result;
     }
     std::string program;
