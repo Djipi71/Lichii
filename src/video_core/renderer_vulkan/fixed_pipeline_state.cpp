@@ -369,7 +369,7 @@ void FixedPipelineState::DynamicState::Refresh(const Maxwell& regs) {
     depth_bounds_enable.Assign(regs.depth_bounds_enable);
     depth_test_enable.Assign(regs.depth_test_enable);
     front_face.Assign(packed_front_face);
-    depth_test_func.Assign(PackComparisonOp(regs.depth_test_func));
+    depth_test_func.Assign(PackComparisonOp(DebugDepthFunc(regs.depth_test_func)));
     cull_face.Assign(PackCullFace(regs.gl_cull_face));
     cull_enable.Assign(regs.gl_cull_test_enabled != 0 ? 1 : 0);
 }

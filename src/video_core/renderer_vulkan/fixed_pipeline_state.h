@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include <cstdlib>
 #include <type_traits>
 
 #include "common/bit_field.h"
@@ -18,6 +19,20 @@
 namespace Vulkan {
 
 using Maxwell = Tegra::Engines::Maxwell3D::Regs;
+
+/// Debug (EDEN_NX2_DEPTH_EQUAL_RELAX=1): depth tests for equality pass when greater or equal, as a
+/// draw after a reversed-Z depth prepass would, to see whether a G-buffer pass that tests EQUAL
+/// against its prepass fails on depth values that differ in their last bits.
+inline Maxwell::ComparisonOp DebugDepthFunc(Maxwell::ComparisonOp op) {
+    static const bool relax = [] {
+        const char* value = std::getenv("EDEN_NX2_DEPTH_EQUAL_RELAX");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (relax && (op == Maxwell::ComparisonOp::Equal_D3D || op == Maxwell::ComparisonOp::Equal_GL)) {
+        return Maxwell::ComparisonOp::GreaterEqual_D3D;
+    }
+    return op;
+}
 
 struct DynamicFeatures {
     u32 driver_id;

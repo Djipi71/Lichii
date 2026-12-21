@@ -8122,7 +8122,7 @@ void RasterizerVulkan::UpdateDepthCompareOp(Tegra::Engines::Maxwell3D::Regs& reg
     if (!state_tracker.TouchDepthCompareOp()) {
         return;
     }
-    RecordDynamic([func = regs.depth_test_func](vk::CommandBuffer cmdbuf) {
+    RecordDynamic([func = DebugDepthFunc(regs.depth_test_func)](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetDepthCompareOpEXT(MaxwellToVK::ComparisonOp(func));
     });
 }
