@@ -150,7 +150,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             return width == 6 ? 4U : width == 5 ? 2U : 1U;
         }
         case 0x20c: case 0x80c: case 0x81c: case 0x387: case 0x388: case 0xb1d: case 0x348: case 0x918:
-        case 0x886: case 0x95b: case 0xf55: case 0xf56:
+        case 0x886: case 0x95b: case 0xf55: case 0xf56: case 0x946:
             return 0;
         default:
             return std::nullopt;
@@ -4448,6 +4448,11 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // threads and falls through, BREAK drops the thread from that wait. Eden runs threads
             // independently, so all three are no-ops (a SYNC would wrongly jump, and a branch
             // out of a lowered SSY region would leave its token on Eden's flow stack).
+            break;
+        case 0x946:
+            // YIELD (Monster Hunter Stories 3's compare-and-swap loops): only a scheduling hint.
+            if (insn.words[0] != 0x7946 || insn.words[1] || (insn.words[2] & ~0x03800000U))
+                return fail(index, "native yield mode");
             break;
         case 0xf55: case 0xf56:
             // Convergence-state save/set/restore around quad-shuffle blocks (Hyrule Warriors: AoI's
