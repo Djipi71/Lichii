@@ -11,6 +11,7 @@
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/engines/sw_blitter/blitter.h"
+#include "video_core/nx2_perf_switch.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/surface.h"
@@ -62,6 +63,7 @@ void Fermi2D::ConsumeSinkImpl(Core::System& system) {
 }
 
 void Fermi2D::Blit() {
+    NX2_PERF_SITE(__FILE__);
     if (static const u64 trace_destination = [] {
             const char* value = std::getenv("EDEN_NX2_TRACE_DST");
             return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;

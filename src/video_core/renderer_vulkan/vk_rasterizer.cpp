@@ -99,13 +99,17 @@
 // back parked (Fritchii ead877857's ONEF_LEND); other threads run it where they are.
 #define RENDER_LEND(call)                                                                          \
     if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {                                     \
-        VideoCommon::GpuSplit::Get().LendRender([&] { call; });                                    \
+        VideoCommon::GpuSplit::Get().LendRender([&, nx2_sites = VideoCommon::Nx2Perf::t_sites] {   \
+            VideoCommon::Nx2Perf::WithSites(nx2_sites, [&] { call; });                             \
+        });                                                                                        \
         return;                                                                                    \
     }
 #define RENDER_LEND_RESULT(call)                                                                   \
     if (VideoCommon::GpuSplit::LendsToRender()) [[unlikely]] {                                     \
         std::optional<std::remove_cvref_t<decltype(call)>> lent_result;                            \
-        VideoCommon::GpuSplit::Get().LendRender([&] { lent_result.emplace(call); });               \
+        VideoCommon::GpuSplit::Get().LendRender([&, nx2_sites = VideoCommon::Nx2Perf::t_sites] {   \
+            VideoCommon::Nx2Perf::WithSites(nx2_sites, [&] { lent_result.emplace(call); });        \
+        });                                                                                        \
         return std::move(*lent_result);                                                            \
     }
 

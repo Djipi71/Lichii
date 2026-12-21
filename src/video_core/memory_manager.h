@@ -239,7 +239,8 @@ public:
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
 
     void FlushRegion(GPUVAddr gpu_addr, size_t size,
-                     VideoCommon::CacheType which = VideoCommon::CacheType::All) const;
+                     VideoCommon::CacheType which = VideoCommon::CacheType::All,
+                     std::source_location caller = std::source_location::current()) const;
 
     void InvalidateRegion(GPUVAddr gpu_addr, size_t size,
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) const;

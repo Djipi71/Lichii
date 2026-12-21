@@ -26,6 +26,7 @@
 #include "video_core/host1x/host1x.h"
 #include "video_core/invalidation_accumulator.h"
 #include "video_core/gpu_trace/recorder.h"
+#include "video_core/nx2_perf_switch.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
@@ -735,6 +736,7 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
         return;
     }
     auto& split = VideoCommon::GpuSplit::Get();
+    const VideoCommon::Nx2Perf::Site perf_site{caller.file_name(), caller.line()};
     if (!unsafe || split.HasPendingPayload()) {
         ForEachMappedDeviceRun(gpu_src_addr, size, [&](DAddr dev_addr, std::size_t run_len) {
             split.GuardPendingPayload(dev_addr, run_len);
@@ -1065,8 +1067,9 @@ bool MemoryManager::ConstantBufferDataMatches(DAddr device_addr, const void* dat
     return true;
 }
 
-void MemoryManager::FlushRegion(GPUVAddr gpu_addr, size_t size,
-                                VideoCommon::CacheType which) const {
+void MemoryManager::FlushRegion(GPUVAddr gpu_addr, size_t size, VideoCommon::CacheType which,
+                                std::source_location caller) const {
+    const VideoCommon::Nx2Perf::Site perf_site{caller.file_name(), caller.line()};
     ForEachMappedDeviceRun(gpu_addr, size, [&](DAddr dev_addr, std::size_t run_len) {
         rasterizer->FlushRegion(dev_addr, run_len, which);
     });

@@ -17,6 +17,7 @@
 #include "common/address_space.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "video_core/nx2_perf_switch.h"
 #include "common/scratch_buffer.h"
 #include "common/swap.h"
 #include "core/hle/service/nvdrv/core/nvmap.h"
@@ -49,6 +50,7 @@ DECLARE_ENUM_FLAG_OPERATORS(MappingFlags);
 inline void RemapSparseTile(auto& smmu, auto* writer, DAddr device, u64 cpu_address, u64 size,
                             const auto& asid) {
     if (writer) {
+        NX2_PERF_SITE("RemapSparseTile");
         writer->FlushRegion(device, size, VideoCommon::CacheType::TextureCache);
     }
     smmu.Unmap(device, size);

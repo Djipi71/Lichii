@@ -792,6 +792,7 @@ void GPU::OnCommandListEnd() {
 
 u64 GPU::RequestFlush(DAddr addr, std::size_t size) {
     return impl->RequestSyncOperation([this, addr, size]() {
+        NX2_PERF_SITE("GPU::RequestFlush");
         impl->renderer->ReadRasterizer()->FlushRegion(addr, size);
     });
 }

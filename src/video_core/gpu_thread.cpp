@@ -22,6 +22,7 @@
 #include "video_core/front_qmd.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_trace/recorder.h"
+#include "video_core/nx2_perf_switch.h"
 #include "video_core/gpu_thread.h"
 #include "video_core/gpu_split.h"
 #include "video_core/nx2.h"
@@ -225,7 +226,10 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                     }
                 } else if (const auto* flush = std::get_if<FlushRegionCommand>(&next.data)) {
                     split.Defer([rasterizer_ptr, addr = flush->addr,
-                                 size = flush->size] { rasterizer_ptr->FlushRegion(addr, size); },
+                                 size = flush->size] {
+                        NX2_PERF_SITE("gpu_thread FlushRegionCommand (deferred)");
+                        rasterizer_ptr->FlushRegion(addr, size);
+                    },
                                 0, VideoCommon::GpuSplit::Writes::Caches);
                 } else if (const auto* invalidate = std::get_if<InvalidateRegionCommand>(&next.data)) {
                     split.Defer(
@@ -262,6 +266,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                 run->func();
             } else if (const auto* flush = std::get_if<FlushRegionCommand>(&next.data)) {
                 Profile::Scope scope{Profile::Zone::FlushInvalidate};
+                NX2_PERF_SITE("gpu_thread FlushRegionCommand");
                 renderer.ReadRasterizer()->FlushRegion(flush->addr, flush->size);
             } else if (const auto* invalidate = std::get_if<InvalidateRegionCommand>(&next.data)) {
                 Profile::Scope scope{Profile::Zone::FlushInvalidate};

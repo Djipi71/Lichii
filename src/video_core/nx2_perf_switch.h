@@ -3,8 +3,10 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdlib>
+#include <string>
 
 #include "common/common_types.h"
 
@@ -25,6 +27,60 @@ enum Bit : u32 {
 
 /// The image whose upload (TextureCache::RefreshContents) runs on this thread, if any.
 inline thread_local const void* t_uploading = nullptr;
+
+/// Debug: where the flushes that reach TextureCache::DownloadMemory come from. Each thread keeps
+/// the outermost sites (file, line) that were entered; lends to GPURender carry them over.
+struct SiteStack {
+    std::array<const char*, 4> files{};
+    std::array<u32, 4> lines{};
+    u32 depth{};
+};
+inline thread_local SiteStack t_sites;
+
+struct Site {
+    explicit Site(const char* file, u32 line) noexcept {
+        if (t_sites.depth < t_sites.files.size()) {
+            t_sites.files[t_sites.depth] = file;
+            t_sites.lines[t_sites.depth] = line;
+        }
+        ++t_sites.depth;
+    }
+    ~Site() {
+        --t_sites.depth;
+    }
+    Site(const Site&) = delete;
+    Site& operator=(const Site&) = delete;
+};
+
+/// Runs "call" with "sites" as this thread's site stack (a lend to another thread).
+template <typename Call>
+void WithSites(const SiteStack& sites, Call&& call) {
+    const SiteStack saved = t_sites;
+    t_sites = sites;
+    call();
+    t_sites = saved;
+}
+
+inline std::string SitesText() {
+    std::string text;
+    const u32 count = t_sites.depth < 4 ? t_sites.depth : 4;
+    for (u32 i = 0; i < count; ++i) {
+        const char* file = t_sites.files[i] ? t_sites.files[i] : "?";
+        const char* slash = file;
+        for (const char* c = file; *c; ++c) {
+            if (*c == '/' || *c == '\\') {
+                slash = c + 1;
+            }
+        }
+        text += slash;
+        text += ':';
+        text += std::to_string(t_sites.lines[i]);
+        text += i + 1 < count ? " > " : "";
+    }
+    return text.empty() ? std::string{"none"} : text;
+}
+
+#define NX2_PERF_SITE(name) const ::VideoCommon::Nx2Perf::Site nx2_perf_site_{name, __LINE__}
 
 inline std::atomic<u32>& Bits() {
     static std::atomic<u32> bits{[] {
