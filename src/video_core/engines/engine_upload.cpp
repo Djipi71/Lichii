@@ -4,10 +4,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstring>
+#include <cstdlib>
+#include <atomic>
 #include <limits>
 
 #include "common/algorithm.h"
 #include "common/assert.h"
+#include "common/logging/log.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/guest_memory.h"
 #include "video_core/memory_manager.h"
@@ -51,6 +54,24 @@ void State::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     rasterizer = rasterizer_;
 }
 
+
+namespace {
+/// Debug (EDEN_NX2_TRACE_DST, EDEN_NX2_TRACE_DST_SPAN): whether a write at [address, +size)
+/// reaches the traced destination window, at most 200 times per call site.
+bool TracesDestination(u64 address, u64 size, std::atomic<u32>& count) {
+    static const u64 destination = [] {
+        const char* value = std::getenv("EDEN_NX2_TRACE_DST");
+        return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;
+    }();
+    static const u64 span = [] {
+        const char* value = std::getenv("EDEN_NX2_TRACE_DST_SPAN");
+        return value != nullptr ? std::strtoull(value, nullptr, 16) : (32ULL << 20);
+    }();
+    return destination != 0 && address < destination + span && address + size > destination &&
+           count.fetch_add(1, std::memory_order_relaxed) < 200;
+}
+} // Anonymous namespace
+
 void State::ProcessExec(const bool is_linear_) {
     write_offset = 0;
     flushed_offset = 0;
@@ -59,6 +80,11 @@ void State::ProcessExec(const bool is_linear_) {
     copy_size = size > (std::numeric_limits<u32>::max)() ? 0 : static_cast<u32>(size);
     inner_buffer.resize_destructive(copy_size);
     is_linear = is_linear_;
+    static std::atomic<u32> traced{};
+    if (TracesDestination(regs.dest.Address(), copy_size, traced)) {
+        LOG_INFO(HW_GPU, "nx2 inline upload to traced dst: {:#x}+{:#x} lines {} linear {}",
+                 regs.dest.Address(), copy_size, regs.line_count, is_linear_);
+    }
 }
 
 void State::ProcessData(const u32 data, const bool is_last_call) {

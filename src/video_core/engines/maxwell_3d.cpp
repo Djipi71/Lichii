@@ -9,6 +9,7 @@
 #include <bit>
 #include <chrono>
 #include <cstring>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <span>
@@ -1780,6 +1781,24 @@ void Maxwell3D::NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end) {
     }
 }
 
+
+namespace {
+/// Debug (EDEN_NX2_TRACE_DST, EDEN_NX2_TRACE_DST_SPAN): whether a write at [address, +size)
+/// reaches the traced destination window, at most 200 times per call site.
+bool TracesDestination(u64 address, u64 size, std::atomic<u32>& count) {
+    static const u64 destination = [] {
+        const char* value = std::getenv("EDEN_NX2_TRACE_DST");
+        return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;
+    }();
+    static const u64 span = [] {
+        const char* value = std::getenv("EDEN_NX2_TRACE_DST_SPAN");
+        return value != nullptr ? std::strtoull(value, nullptr, 16) : (32ULL << 20);
+    }();
+    return destination != 0 && address < destination + span && address + size > destination &&
+           count.fetch_add(1, std::memory_order_relaxed) < 200;
+}
+} // Anonymous namespace
+
 void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
     // Write the input value to the current const buffer at the current position.
     const GPUVAddr buffer_address = regs.const_buffer.Address();
@@ -1793,6 +1812,13 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
     const size_t write_size = std::min(copy_size, room / sizeof(u32) * sizeof(u32));
     if (write_size != 0) {
         const GPUVAddr address{buffer_address + regs.const_buffer.offset};
+        static std::atomic<u32> traced{};
+        if (TracesDestination(address, write_size, traced)) {
+            LOG_INFO(HW_GPU, "nx2 constant buffer data to traced dst: {:#x}+{:#x} (buffer {:#x} "
+                             "size {:#x}), first word {:#x}",
+                     address, write_size, buffer_address, regs.const_buffer.size,
+                     start_base[0]);
+        }
         if (!WriteBoundConstantBuffer(regs.const_buffer.offset, start_base,
                                       static_cast<u32>(write_size))) {
             if (VideoCommon::Nx2FastDraw::UniformDeltaEnabled()) {
