@@ -660,7 +660,8 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
 }
 
 template <class P>
-bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out) {
+bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
+                                    std::vector<std::pair<u64, u64>>& copied) {
     if constexpr (IS_OPENGL || !USE_MEMORY_MAPS) {
         return false;
     } else {
@@ -692,7 +693,6 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out) {
         if (total_size_bytes == 0) {
             return false;
         }
-        device_memory.ReadBlockUnsafe(device_addr, out, size);
         auto staging = runtime.DownloadStagingBuffer(total_size_bytes);
         for (Peek& peek : peeks) {
             BufferCopy copy = peek.copy;
@@ -705,6 +705,7 @@ bool BufferCache<P>::PeekGpuWritten(DAddr device_addr, u64 size, u8* out) {
             const DAddr at = slot_buffers[peek.buffer_id].CpuAddr() + peek.copy.src_offset;
             std::memcpy(out + (at - device_addr),
                         staging.mapped_span.data() + peek.copy.dst_offset, peek.copy.size);
+            copied.emplace_back(at - device_addr, peek.copy.size);
         }
         return true;
     }

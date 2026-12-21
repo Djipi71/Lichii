@@ -123,7 +123,7 @@ public:
     void FlushAll() override;
     /// BufferCache::PeekGpuWritten, lent to GPURender like a flush; call it without the cache
     /// locks held.
-    bool PeekGpuWritten(DAddr addr, u64 size, u8* out);
+    bool PeekGpuWritten(DAddr addr, u64 size, u8* out, std::vector<std::pair<u64, u64>>& copied);
     void FlushRegion(DAddr addr, u64 size,
                      VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     void FlushRegionForRead(DAddr addr, u64 size) override;

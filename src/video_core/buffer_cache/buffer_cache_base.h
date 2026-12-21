@@ -383,11 +383,13 @@ public:
     /// then, and another read of them waits for these copies (GetFlushArea: in_flight).
     void DownloadMemoryForRead(DAddr device_addr, u64 size);
 
-    /// Copies [device_addr, +size) as the GPU sees it into `out` without changing guest memory or
-    /// what is marked GPU-modified: guest memory, with the GPU-modified bytes taken from the host
-    /// buffers. Waits for the host GPU. False (and `out` untouched) when nothing there is
-    /// GPU-modified. For texture handle tables the GPU writes (Monster Hunter Stories 3).
-    bool PeekGpuWritten(DAddr device_addr, u64 size, u8* out);
+    /// Copies the GPU-modified bytes of [device_addr, +size) from the host buffers into `out` (at
+    /// their offset from device_addr) and adds their ranges, as offsets, to `copied`, without
+    /// changing guest memory or what is marked GPU-modified. Guest memory is not read. Waits for
+    /// the host GPU. False when nothing there is GPU-modified. For texture handle tables the GPU
+    /// writes (Monster Hunter Stories 3).
+    bool PeekGpuWritten(DAddr device_addr, u64 size, u8* out,
+                        std::vector<std::pair<u64, u64>>& copied);
 
     /// Cached GPU page -> host pointer lookup (validated by gpu_memory->HostPointerSerial()).
     [[nodiscard]] const u8* LookupGpuPageHost(GPUVAddr gpu_page) noexcept {

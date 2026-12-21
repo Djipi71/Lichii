@@ -1548,7 +1548,9 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func, bool is_in
         return;
     }
     pipeline->PeekHandleTables(
-        [this](DAddr addr, u64 size, u8* out) { return PeekGpuWritten(addr, size, out); });
+        [this](DAddr addr, u64 size, u8* out, std::vector<std::pair<u64, u64>>& copied) {
+            return PeekGpuWritten(addr, size, out, copied);
+        });
     std::unique_lock buffer_lock{buffer_cache.mutex, std::defer_lock};
     std::unique_lock texture_lock{texture_cache.mutex, std::defer_lock};
     std::lock(buffer_lock, texture_lock);
@@ -4773,10 +4775,11 @@ void RasterizerVulkan::FlushGpuWrittenCommandListPages(std::span<const DAddr> pa
     buffer_cache.Nx2FlushListPages(pages);
 }
 
-bool RasterizerVulkan::PeekGpuWritten(DAddr addr, u64 size, u8* out) {
-    RENDER_LEND_RESULT(PeekGpuWritten(addr, size, out))
+bool RasterizerVulkan::PeekGpuWritten(DAddr addr, u64 size, u8* out,
+                                      std::vector<std::pair<u64, u64>>& copied) {
+    RENDER_LEND_RESULT(PeekGpuWritten(addr, size, out, copied))
     std::scoped_lock lock{buffer_cache.mutex};
-    return buffer_cache.PeekGpuWritten(addr, size, out);
+    return buffer_cache.PeekGpuWritten(addr, size, out, copied);
 }
 
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {

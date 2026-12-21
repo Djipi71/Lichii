@@ -1725,11 +1725,18 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
             }};
             // Words PeekHandleTables copied as the GPU wrote them, else guest memory.
             const auto read_u32_peeked{[&](GPUVAddr addr) -> u32 {
-                for (const auto& [peek_base, bytes] : handle_peeks) {
-                    if (addr >= peek_base && addr - peek_base + 4 <= bytes.size()) {
-                        u32 value;
-                        std::memcpy(&value, bytes.data() + (addr - peek_base), sizeof(value));
-                        return value;
+                for (const auto& handle_peek : handle_peeks) {
+                    if (addr < handle_peek.base ||
+                        addr - handle_peek.base + 4 > handle_peek.bytes.size()) {
+                        continue;
+                    }
+                    const u64 offset = addr - handle_peek.base;
+                    for (const auto& [begin, length] : handle_peek.copied) {
+                        if (offset >= begin && offset + 4 <= begin + length) {
+                            u32 value;
+                            std::memcpy(&value, handle_peek.bytes.data() + offset, sizeof(value));
+                            return value;
+                        }
                     }
                 }
                 return read_u32(addr);
@@ -4741,7 +4748,8 @@ void GraphicsPipeline::Validate() {
 }
 
 
-void GraphicsPipeline::PeekHandleTables(const std::function<bool(DAddr, u64, u8*)>& peek) {
+void GraphicsPipeline::PeekHandleTables(
+    const std::function<bool(DAddr, u64, u8*, std::vector<std::pair<u64, u64>>&)>& peek) {
     static const bool enabled = [] {
         const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
         return value != nullptr && value[0] == '2';
@@ -4780,16 +4788,21 @@ void GraphicsPipeline::PeekHandleTables(const std::function<bool(DAddr, u64, u8*
             if (!device) {
                 continue;
             }
-            if (std::ranges::any_of(handle_peeks, [&](const auto& p) { return p.first == base; })) {
+            if (std::ranges::any_of(handle_peeks, [&](const auto& p) { return p.base == base; })) {
                 continue;
             }
             // The window must stay in one mapping: GpuToCpuAddress maps its start only.
             if (gpu_memory->GpuToCpuAddress(base + window - 1) != *device + window - 1) {
                 continue;
             }
-            std::vector<u8> bytes(window);
-            if (peek(*device, window, bytes.data())) {
-                handle_peeks.emplace_back(base, std::move(bytes));
+            HandlePeek handle_peek{base, std::vector<u8>(window), {}};
+            if (peek(*device, window, handle_peek.bytes.data(), handle_peek.copied)) {
+                static std::atomic<u32> logged{};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 32) {
+                    LOG_INFO(Render_Vulkan, "Handle table at {:#x}: {} GPU-written ranges copied",
+                             base, handle_peek.copied.size());
+                }
+                handle_peeks.push_back(std::move(handle_peek));
             }
         }
     }
