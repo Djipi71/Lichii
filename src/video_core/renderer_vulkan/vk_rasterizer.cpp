@@ -7341,11 +7341,11 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
     const auto image_id =
         texture_cache.DmaImageId(image_operand, copy_info, buffer_operand, IS_IMAGE_UPLOAD);
     if (image_id == VideoCommon::NULL_IMAGE_ID) {
-        return false;
+        return NX2_DMA_REJECT(false);
     }
     const u64 size = u64{buffer_operand.pitch} * buffer_operand.height;
     if (size == 0 || size > (std::numeric_limits<u32>::max)()) {
-        return false;
+        return NX2_DMA_REJECT(false);
     }
     const u32 buffer_size = static_cast<u32>(size);
     const auto prepare_image = [&] {
@@ -7360,7 +7360,7 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                  VideoCore::Surface::SurfaceType::DepthStencil ||
              image_operand.remap != Tegra::DMA::RemapKind::Identity) &&
             !image->CanPackDepthStencil()) {
-            return false;
+            return NX2_DMA_REJECT(false);
         }
         if (image->CanPackDepthStencil()) {
             const u64 bpp = image_operand.bytes_per_pixel;
@@ -7375,7 +7375,7 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
                     (std::max)(image->info.size.width >> level, 1U) ||
                 u64{static_cast<u32>(copy.image_offset.y)} + copy.image_extent.height >
                     (std::max)(image->info.size.height >> level, 1U)) {
-                return false;
+                return NX2_DMA_REJECT(false);
             }
         }
     }
@@ -7386,7 +7386,7 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
         buffer_cache.ObtainBuffer(buffer_operand.address, buffer_size, sync_info, post_op);
     // Downloads to unmapped memory must not write the shared null buffer.
     if (!IS_IMAGE_UPLOAD && buffer->IsNull()) {
-        return false;
+        return NX2_DMA_REJECT(false);
     }
 
     const auto [image, copy] = IS_IMAGE_UPLOAD ? prepare_image() : download;
@@ -7397,7 +7397,7 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
         image->UploadMemory(buffer->Handle(), offset, copy_span);
     } else {
         if (offset % BytesPerBlock(image->info.format)) {
-            return false;
+            return NX2_DMA_REJECT(false);
         }
         std::optional<bool> stencil_low_override;
         if (image_operand.remap == Tegra::DMA::RemapKind::RotateRight1) {

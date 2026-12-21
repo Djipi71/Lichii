@@ -3505,12 +3505,13 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
                 const auto* up = static_cast<const ImageBase*>(VideoCommon::Nx2Perf::t_uploading);
                 LOG_INFO(HW_GPU,
                          "perf: download read [{:#x}+{:#x}) image cpu {:#x} gpu {:#x} {}x{}x{} "
-                         "fmt {} levels {} bytes {:#x} flags {:#x} | sites {} | zone {} | upload {}",
+                         "fmt {} levels {} bytes {:#x} flags {:#x} | sites {} | dma reject line {} | zone {} | upload {}",
                          cpu_addr, size, image.cpu_addr, image.gpu_addr, image.info.size.width,
                          image.info.size.height, image.info.size.depth,
                          static_cast<u32>(image.info.format), image.info.resources.levels,
                          image.guest_size_bytes, static_cast<u32>(image.flags),
                          VideoCommon::Nx2Perf::SitesText(),
+                         VideoCommon::Nx2Perf::g_dma_reject.load(std::memory_order_relaxed),
                          VideoCommon::Nx2Profile::zone_names[static_cast<size_t>(
                              VideoCommon::Nx2Profile::t_data.current)],
                          up == nullptr
@@ -3531,6 +3532,10 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
     }
     if (VideoCommon::Nx2Perf::t_uploading != nullptr &&
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipUploadFlush)) [[unlikely]] {
+        return;
+    }
+    if (VideoCommon::Nx2Perf::t_sites.dma &&
+        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::SkipDmaFlush)) [[unlikely]] {
         return;
     }
     WritebackRanges::TickedRanges landed;
@@ -4466,41 +4471,41 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
     const ImageInfo dst_info(operand);
     const ImageId dst_id = FindDMAImage(dst_info, operand.address);
     if (!dst_id) {
-        return NULL_IMAGE_ID;
+        return NX2_DMA_REJECT(NULL_IMAGE_ID);
     }
     auto& image = slot_images[dst_id];
     if (False(image.flags & ImageFlagBits::GpuModified)) {
         // No need to waste time on an image that's synced with guest
-        return NULL_IMAGE_ID;
+        return NX2_DMA_REJECT(NULL_IMAGE_ID);
     }
     if (image.info.type == ImageType::e3D) {
         // Don't accelerate 3D images.
-        return NULL_IMAGE_ID;
+        return NX2_DMA_REJECT(NULL_IMAGE_ID);
     }
     const auto base = image.TryFindBase(operand.address);
     if (!base) {
-        return NULL_IMAGE_ID;
+        return NX2_DMA_REJECT(NULL_IMAGE_ID);
     }
     if (!IsDmaBlockLayoutCompatible(image.info, static_cast<u32>(base->level), operand)) {
-        return NULL_IMAGE_ID;
+        return NX2_DMA_REJECT(NULL_IMAGE_ID);
     }
     const Extent3D level_size = MipSize(image.info.size, base->level);
     if (!IsDmaImageCopyValid(image.info.format, level_size, operand, copy_info, buffer_operand,
                              is_upload)) {
-        return NULL_IMAGE_ID;
+        return NX2_DMA_REJECT(NULL_IMAGE_ID);
     }
     if constexpr (requires { image.CanPackDepthStencil(); }) {
         if (!is_upload &&
             (GetFormatType(image.info.format) == SurfaceType::DepthStencil ||
              operand.remap != Tegra::DMA::RemapKind::Identity) &&
             !image.CanPackDepthStencil()) {
-            return NULL_IMAGE_ID;
+            return NX2_DMA_REJECT(NULL_IMAGE_ID);
         }
     }
     if (!is_upload && !image.info.dma_downloaded) {
         // Force a full sync.
         image.info.dma_downloaded = true;
-        return NULL_IMAGE_ID;
+        return NX2_DMA_REJECT(NULL_IMAGE_ID);
     }
     return dst_id;
 }

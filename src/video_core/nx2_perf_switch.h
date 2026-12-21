@@ -22,6 +22,7 @@ enum Bit : u32 {
     SkipDraw = 1u << 3,            ///< RasterizerVulkan::Draw/DrawIndirect draw nothing
     SkipCompute = 1u << 4,         ///< RasterizerVulkan::DispatchCompute dispatches nothing
     SkipUploadFlush = 1u << 5,     ///< Image uploads do not download overlapping GPU images
+    SkipDmaFlush = 1u << 6,        ///< DMA engine reads do not download GPU images
     LogDownloads = 1u << 8,        ///< Log the images TextureCache::DownloadMemory downloads
 };
 
@@ -34,6 +35,7 @@ struct SiteStack {
     std::array<const char*, 4> files{};
     std::array<u32, 4> lines{};
     u32 depth{};
+    bool dma{}; ///< Inside MaxwellDMA::Launch
 };
 inline thread_local SiteStack t_sites;
 
@@ -79,6 +81,22 @@ inline std::string SitesText() {
     }
     return text.empty() ? std::string{"none"} : text;
 }
+
+/// Debug: the last line where the accelerated DMA image copy gave up (0: it did not).
+inline std::atomic<u32> g_dma_reject{};
+#define NX2_DMA_REJECT(value)                                                                      \
+    (::VideoCommon::Nx2Perf::g_dma_reject.store(__LINE__, std::memory_order_relaxed), value)
+
+struct DmaScope {
+    DmaScope() noexcept : previous{t_sites.dma} {
+        t_sites.dma = true;
+        g_dma_reject.store(0, std::memory_order_relaxed);
+    }
+    ~DmaScope() {
+        t_sites.dma = previous;
+    }
+    bool previous;
+};
 
 #define NX2_PERF_SITE(name) const ::VideoCommon::Nx2Perf::Site nx2_perf_site_{name, __LINE__}
 

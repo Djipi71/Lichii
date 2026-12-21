@@ -141,7 +141,29 @@ void MaxwellDMA::CallMultiMethod(Core::System& system, u32 method, const u32* ba
 }
 
 void MaxwellDMA::Launch() {
-    NX2_PERF_SITE(__FILE__);
+    thread_local std::string perf_description;
+    const bool perf_log = VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::LogDownloads);
+    if (perf_log) {
+        const auto& sp = regs.src_params;
+        const auto& dp = regs.dst_params;
+        perf_description = fmt::format(
+            "DMA {:#x}->{:#x} launch {:#x} multi {} src {} dst {} len {} lines {} pitch {}/{} "
+            "remap {} c{}x{} src {}x{}x{} o{},{} bh{} dst {}x{}x{} o{},{} bh{} kinds {:#x}/{:#x}",
+            static_cast<GPUVAddr>(regs.offset_in), static_cast<GPUVAddr>(regs.offset_out),
+            regs.reg_array[0xc0], regs.launch_dma.multi_line_enable.Value(),
+            regs.launch_dma.src_memory_layout == LaunchDMA::MemoryLayout::PITCH ? "pitch" : "block",
+            regs.launch_dma.dst_memory_layout == LaunchDMA::MemoryLayout::PITCH ? "pitch" : "block",
+            regs.line_length_in, regs.line_count, regs.pitch_in, regs.pitch_out,
+            regs.launch_dma.remap_enable.Value(), regs.remap_const.num_dst_components_minus_one + 1,
+            regs.remap_const.component_size_minus_one + 1, sp.width, sp.height, sp.depth,
+            sp.origin.x.Value(), sp.origin.y.Value(), sp.block_size.height.Value(), dp.width,
+            dp.height, dp.depth, dp.origin.x.Value(), dp.origin.y.Value(),
+            dp.block_size.height.Value(), static_cast<u32>(memory_manager.GetPageKind(regs.offset_in)),
+            static_cast<u32>(memory_manager.GetPageKind(regs.offset_out)));
+    }
+    const VideoCommon::Nx2Perf::Site perf_site{perf_log ? perf_description.c_str() : __FILE__,
+                                               __LINE__};
+    const VideoCommon::Nx2Perf::DmaScope perf_dma;
     LOG_TRACE(Render_OpenGL, "DMA copy {:#x} -> {:#x}", static_cast<GPUVAddr>(regs.offset_in), GPUVAddr(regs.offset_out));
     // EDEN_NX2_TRACE_DST=<hex>: also log copies writing within EDEN_NX2_TRACE_DST_SPAN (hex,
     // 32 MiB by default) above that GPU address, the first EDEN_NX2_TRACE_DST_MAX (40) of them,
