@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <string>
+
 #include <optional>
 #include <span>
 #include <vector>
@@ -66,6 +68,9 @@ public:
     void TickFrame(Scheduler& scheduler, u64 tick, u64 completed_tick);
 
     void Clear();
+
+    /// Debug: why CanBindSparse refuses these sources (empty when it does not).
+    [[nodiscard]] std::string WhyNotSparse(std::span<const MultiRangeSource> sources) const;
 
     VkDeviceSize block_size{DEFAULT_BLOCK_SIZE};
     bool use_sparse{};

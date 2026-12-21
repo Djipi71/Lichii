@@ -4111,6 +4111,13 @@ bool BufferCache<P>::BindMultiRangeStorage(const Binding& binding, bool is_writt
         const auto segments = pool.subspan(binding.segment_first, binding.segment_count);
         if (!MultiRangeSegmentsLive(segments,
                                     [this](BufferId id) { return slot_buffers.contains(id); })) {
+            if (binding.sparse_size != 0) {
+                static std::atomic<u32> logged{};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+                    LOG_INFO(HW_GPU, "Native pool {:#x}: a segment's buffer is gone",
+                             binding.gpu_addr);
+                }
+            }
             return false;
         }
         const u64 key = (static_cast<u64>(gpu_memory->GetID()) << 48) ^ binding.gpu_addr;

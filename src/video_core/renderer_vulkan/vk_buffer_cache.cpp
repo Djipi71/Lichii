@@ -1343,9 +1343,25 @@ bool BufferCacheRuntime::BindMultiRangeStorageBuffer(u64 key, bool is_written) {
     const MultiRangeRef ref = multi_range_buffers.Get(device, scheduler, memory_allocator, key,
                                                      multi_range_sources, multi_range_total);
     if (ref.handle == VK_NULL_HANDLE) {
+        if (is_written) {
+            static std::atomic<u32> logged{};
+            if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+                LOG_INFO(Render_Vulkan, "Written multi-range binding of {:#x} bytes: no buffer",
+                         multi_range_total);
+            }
+        }
         return false;
     }
     if (is_written && !ref.sparse) {
+        // Debug: why a written range past a mapping gap could not be bound sparse.
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+            std::string why = multi_range_buffers.WhyNotSparse(multi_range_sources);
+            LOG_INFO(Render_Vulkan, "Written multi-range binding of {:#x} bytes in {} sources not "
+                                    "bound sparse: {}",
+                     multi_range_total, multi_range_sources.size(),
+                     why.empty() ? std::string{"sparse buffer creation failed"} : why);
+        }
         return false;
     }
     if (ref.needs_gather) {

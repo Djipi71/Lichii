@@ -5,6 +5,8 @@
 #include <mutex>
 #include <utility>
 
+#include <fmt/format.h>
+
 #include "video_core/renderer_vulkan/vk_multi_range_buffer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -82,6 +84,26 @@ bool MultiRangeBufferCache::CanBindSparse(std::span<const MultiRangeSource> sour
                                    ((bits >> e.memory_type) & 1) == 0 ||
                                    (memory_offset % block) != 0 || (e.size % block) != 0;
                         });
+}
+
+std::string MultiRangeBufferCache::WhyNotSparse(std::span<const MultiRangeSource> sources) const {
+    if (!use_sparse) {
+        return "no sparse binding";
+    }
+    for (size_t i = 0; i < sources.size(); ++i) {
+        const MultiRangeSource& e = sources[i];
+        const VkDeviceSize memory_offset = e.memory_offset + e.offset;
+        if (e.memory == VK_NULL_HANDLE || e.memory_type >= 32 ||
+            ((sparse_memory_type_bits >> e.memory_type) & 1) == 0 ||
+            (memory_offset % block_size) != 0 || (e.size % block_size) != 0) {
+            return fmt::format("source {}/{}: memory {} type {} (allowed {:#x}) memory offset {:#x} "
+                               "+ offset {:#x}, size {:#x}, block {:#x}",
+                               i, sources.size(), e.memory != VK_NULL_HANDLE ? "set" : "null",
+                               e.memory_type, sparse_memory_type_bits, e.memory_offset, e.offset,
+                               e.size, block_size);
+        }
+    }
+    return {};
 }
 
 SparseBuffer MultiRangeBufferCache::CreateSparse(const Device& device, Scheduler& scheduler,
