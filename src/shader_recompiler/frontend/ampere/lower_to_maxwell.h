@@ -1950,7 +1950,12 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // the memory order: 7 strong GPU or 10 strong system, both device-coherent on the host.
             const u32 mode = insn.words[2] & ~(0x03800000U | (register_handle ? 0xffU : 0U));
             const u32 operation = insn.Bits(87, 3);
-            if (!register_handle && (mode == 0x0010e400 || mode == 0x00114400) &&
+            // EDEN_NX2_NO_SURED64=1 leaves it rejected (to compare with and without it).
+            static const bool no_sured64 = [] {
+                const char* value = std::getenv("EDEN_NX2_NO_SURED64");
+                return value != nullptr && value[0] == '1';
+            }();
+            if (!no_sured64 && !register_handle && (mode == 0x0010e400 || mode == 0x00114400) &&
                 (operation == 1 || operation == 2) && dimension == 3 && binding < 18 &&
                 offset <= 0x1fff && !insn.Bits(59, 2) && !(data & 1) && data + 2 <= reserved &&
                 coordinate + 2 <= reserved && (native_predicate & 7) != 6) {
