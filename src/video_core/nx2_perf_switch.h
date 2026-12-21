@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 
 #include "common/common_types.h"
 
@@ -69,7 +70,9 @@ inline std::string SitesText() {
     for (u32 i = 0; i < count; ++i) {
         const char* file = t_sites.files[i] ? t_sites.files[i] : "?";
         const char* slash = file;
-        for (const char* c = file; *c; ++c) {
+        const bool path = std::string_view{file}.ends_with(".cpp") ||
+                          std::string_view{file}.ends_with(".h");
+        for (const char* c = file; path && *c; ++c) {
             if (*c == '/' || *c == '\\') {
                 slash = c + 1;
             }

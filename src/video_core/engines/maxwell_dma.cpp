@@ -296,6 +296,7 @@ void MaxwellDMA::Launch() {
                 }
             } else {
                 if (!accelerate.BufferCopy(regs.offset_in, regs.offset_out, regs.line_length_in)) {
+                    VideoCommon::Nx2Perf::g_dma_reject.store(1, std::memory_order_relaxed);
                     Tegra::Memory::GpuGuestMemoryScoped<
                         u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
                         tmp_write_buffer(memory_manager, regs.offset_in, regs.line_length_in,
