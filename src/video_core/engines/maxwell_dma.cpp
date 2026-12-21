@@ -505,6 +505,30 @@ void MaxwellDMA::CopyBlockLinearToBlockLinear() {
     const size_t dst_size = CalculateSize(true, bytes_per_pixel, dst_width, dst.height, dst.depth,
                                           dst.block_size.height, dst.block_size.depth);
 
+    // Whole surfaces of the same shape and tiling on both sides: the swizzled bytes are the same,
+    // so copy them as they are instead of unswizzling and swizzling every element. Monster Hunter
+    // Stories 3 copies a 2048x2048 depth surface so every frame, which took its GPU thread ~30 ms.
+    if (!is_remapping && src.width == dst.width && src.height == dst.height &&
+        src.depth == dst.depth && src.layer == 0 && dst.layer == 0 &&
+        src.block_size.height == dst.block_size.height &&
+        src.block_size.depth == dst.block_size.depth && src.block_size.width == 0 &&
+        dst.block_size.width == 0 && src_x_offset == 0 && dst_x_offset == 0 &&
+        src.origin.y == 0 && dst.origin.y == 0 && x_elements >= src_width &&
+        regs.line_count >= src.height && src.depth <= 1 && src_size == dst_size &&
+        NativeTilingAt(regs.offset_in, src_size) == NativeTilingAt(regs.offset_out, dst_size)) {
+        const bool dst_native = NativeTilingAt(regs.offset_out, dst_size);
+        {
+            Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead>
+                tmp_read_buffer(memory_manager, regs.offset_in, src_size, &read_buffer);
+            memory_manager.WriteBlockCached(regs.offset_out, tmp_read_buffer.data(), dst_size);
+        }
+        if (dst_native) {
+            memory_manager.FlushCaching();
+            rasterizer->AccessAccelerateDMA().MarkNativeLayout(regs.offset_out, dst_size);
+        }
+        return;
+    }
+
     const u32 pitch = x_elements * bytes_per_pixel;
     const size_t mid_buffer_size = pitch * regs.line_count;
 
