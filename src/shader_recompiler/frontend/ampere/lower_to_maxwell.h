@@ -381,7 +381,13 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 // So does the UIADD3.X that adds that carry into the high word (Drag x Drive:
                 // @!UP6 UIADD3.X UR17, URZ, UR17, URZ, UP1, !UPT).
                 const bool guarded_extended_add = opcode == 0x290 && insn.Bits(74, 1) && insn.Bits(81, 6) == 0x3f;
-                if (!guarded_add && !guarded_lea && !guarded_lea_carry && !guarded_extended_add && !guarded_multiply)
+                // The low half's UIADD3 with its carry in another UPn than its guard (Monster Hunter
+                // Stories 3: @!UP0 UIADD3 UR4, UP1, UR4, UR6, URZ) saves that guest P(6-n) in R252.
+                const bool guarded_add_carry = opcode == 0x290 && !insn.Bits(74, 1) && insn.Bits(81, 3) != 7 &&
+                    insn.Bits(84, 3) == 7 && insn.Bits(77, 4) == 15 && insn.Bits(87, 4) == 15 &&
+                    insn.Bits(12, 3) != insn.Bits(81, 3);
+                if (!guarded_add && !guarded_lea && !guarded_lea_carry && !guarded_extended_add && !guarded_multiply &&
+                    !guarded_add_carry)
                     return fail(index, "native uniform arithmetic predication");
             }
             uniform_guard = insn.Bits(12, 4) != 7;
@@ -635,11 +641,13 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             emit(0x5c40000000000000ULL | predicate | target | (u64{250} << 8) |
                  (u64{251} << 20) | (u64{1} << 41) | (u64{7} << 48));
         };
-        // A bindless constant buffer source (cx[URa][offset], bit 91) of FMUL, FADD, FFMA or F2I:
+        // A bindless constant buffer source (cx[URa][offset], bit 91) of FMUL, FADD, FFMA, F2I,
+        // FMNMX or FSET:
         // read it into R246 and lower the register form. On the constant buffer forms (0xa..) it
         // is the second source; on FFMA's 0x623 the third, the second register in bits 64-71.
         if (insn.Bits(91, 1) && (opcode == 0xa20 || opcode == 0xa21 || opcode == 0x621 ||
-                                 opcode == 0xa23 || opcode == 0x623 || opcode == 0xb05)) {
+                                 opcode == 0xa23 || opcode == 0x623 || opcode == 0xb05 ||
+                                 opcode == 0xa09 || opcode == 0xa0a)) {
             if (!bindless_cbuf()) return fail(index, "native bindless constant buffer source");
             bindless_cbuf_load(246, 4);
             const auto set_bits = [&](u32 first, u32 count, u32 value) {
@@ -4184,12 +4192,17 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                     // carry = (a + b) < a, unsigned
                     const u32 target = rewritten_uniform ? 6 - carry_out : carry_out;
                     const u32 mask = 1U << target;
-                    if (rewritten_uniform) save(mask);
+                    // Under a uniform guard, R253 holds the guard's guest predicate: P(6-n) goes to
+                    // R252 instead and starts from the current UPn, so a false guard keeps it.
+                    const u32 saved = guarded_uniform ? 252U : 253U;
+                    if (rewritten_uniform) emit(0x38e8000000070000ULL | saved | (u64{255} << 8) | (u64{mask} << 20));
+                    if (rewritten_uniform && guarded_uniform)
+                        emit(0x38f0000000070000ULL | (u64{239} << 8) | (u64{mask} << 20));
                     emit(0x5b60000000000000ULL | predicate | 7 | (u64{target} << 3) | (u64{250} << 8) |
                          (u64{a} << 20) | (u64{7} << 39) | (u64{1} << 49));
                     if (rewritten_uniform) {
                         emit(0x38e8000000070000ULL | 239 | (u64{239} << 8) | (u64{mask} << 20));
-                        restore(mask);
+                        emit(0x38f0000000070000ULL | (u64{saved} << 8) | (u64{mask} << 20));
                     }
                     emit(base(0x5c98000000000000ULL) | (u64{15} << 39) | (u64{250} << 20));
                     break;
