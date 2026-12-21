@@ -44,6 +44,8 @@ struct GpuReadRequest {
     u64 id;
     u64 gpu_address;
     u64 size;
+    /// Download what the host GPU wrote over the range into guest memory before reading it.
+    bool flush = false;
 };
 
 struct GpuReadResult {
@@ -51,6 +53,8 @@ struct GpuReadResult {
     /// Tegra::MemoryManager::GetID of the address space that maps the whole range.
     u64 address_space;
     std::string error;
+    /// Whether the caches hold GPU writes of the range that guest memory does not have yet.
+    std::string cache_state;
 };
 
 struct RejectChange {

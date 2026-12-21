@@ -689,7 +689,10 @@ json ReadGpuMemory(ToolState& state, const json& params) {
     static_cast<void>(FormatMemory(std::span<const u8>{}, as));
     const u64 id = ++state.gpu_reads;
     const int timeout = Param<int>(params, "timeout_s", 5, 1, 60);
-    VideoCore::Nx2Debug::RequestGpuRead({.id = id, .gpu_address = address, .size = size});
+    VideoCore::Nx2Debug::RequestGpuRead({.id = id,
+                                         .gpu_address = address,
+                                         .size = size,
+                                         .flush = params.value("flush", false)});
     const auto read = VideoCore::Nx2Debug::WaitGpuRead(id, std::chrono::seconds{timeout});
     if (!read) {
         VideoCore::Nx2Debug::CancelGpuRead(id);
@@ -701,7 +704,8 @@ json ReadGpuMemory(ToolState& state, const json& params) {
     }
     json result = {{"gpu_address", HexAddress(address)},
                    {"size", size},
-                   {"address_space", read->address_space}};
+                   {"address_space", read->address_space},
+                   {"cache_state", read->cache_state}};
     result.update(FormatMemory(read->bytes, as));
     return result;
 }

@@ -6834,8 +6834,32 @@ void RasterizerVulkan::TickFrameBackFull() {
                     }
                 }
             }
-            VideoCore::Nx2Debug::FinishGpuRead(read->id,
-                                               ReadGpuMemory(spaces, read->gpu_address, read->size));
+            // Debug: whether the range holds host GPU writes guest memory has not seen, and with
+            // flush, download them first (the handle reads of the shaders see guest memory).
+            std::string cache_state;
+            if (!spaces.empty()) {
+                if (const auto device = spaces.front()->GpuToCpuAddress(read->gpu_address,
+                                                                        read->size)) {
+                    bool buffer_modified{};
+                    {
+                        std::scoped_lock lock{buffer_cache.mutex};
+                        buffer_modified = buffer_cache.IsRegionGpuModified(*device, read->size);
+                        if (buffer_modified && read->flush) {
+                            buffer_cache.DownloadMemory(*device, read->size);
+                        }
+                    }
+                    const bool image_pages = texture_cache.page_filter.Any(*device, read->size);
+                    cache_state = fmt::format("device {:#x}: buffer GPU-modified {}, image pages "
+                                              "{}{}",
+                                              *device, buffer_modified, image_pages,
+                                              buffer_modified && read->flush ? ", downloaded" : "");
+                } else {
+                    cache_state = "not contiguous in device memory";
+                }
+            }
+            auto result = ReadGpuMemory(spaces, read->gpu_address, read->size);
+            result.cache_state = std::move(cache_state);
+            VideoCore::Nx2Debug::FinishGpuRead(read->id, std::move(result));
         }
     }
     if (fast_draw_on) {
