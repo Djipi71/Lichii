@@ -1634,10 +1634,38 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
                 }
                 return base & storage_align_mask;
             }};
+            // Test (EDEN_NX2_HANDLE_DOWNLOAD=1): a handle table the GPU wrote holds its words in
+            // the host buffer only; download its first 64 KiB to guest memory before reading it.
+            static const bool handle_download = [] {
+                const char* value = std::getenv("EDEN_NX2_HANDLE_DOWNLOAD");
+                return value != nullptr && value[0] == '1';
+            }();
+            const auto storage_base_synced{[&](u32 binding) -> GPUVAddr {
+                const GPUVAddr base = storage_base(binding);
+                if (!handle_download || base == 0) {
+                    return base;
+                }
+                constexpr u64 window = 0x10000;
+                const auto device = gpu_memory->GpuToCpuAddress(base);
+                if (!device) {
+                    return base;
+                }
+                const bool modified = buffer_cache.IsRegionGpuModified(*device, window);
+                static std::atomic<u32> logged{};
+                if (logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+                    LOG_INFO(Render_Vulkan,
+                             "Handle storage s{} at {:#x} (device {:#x}): GPU-modified {}",
+                             binding, base, *device, modified);
+                }
+                if (modified) {
+                    buffer_cache.DownloadMemory(*device, window);
+                }
+                return base;
+            }};
             const auto read_raw{[&](const auto& desc, u32 index) -> u32 {
                 if (desc.handle_program != ~0U) {
                     return VideoCommon::EvaluateTextureHandleCached(
-                        info, desc.handle_program, cbuf_address, read_u32, storage_base, index);
+                        info, desc.handle_program, cbuf_address, read_u32, storage_base_synced, index);
                 }
                 // NVN2's root tables (bank 17 when it is not bound) come from Maxwell3D.
                 const auto read_cbuf_word{[&](u32 cbuf_index, u32 offset) -> u32 {
@@ -1670,7 +1698,7 @@ void GraphicsPipeline::ConfigureBack(bool is_indexed, BackHalf& half,
             for (const auto& desc : info.texture_descriptors) {
                 if (desc.count > 1 && desc.handle_program != ~0U) {
                     VideoCommon::EvaluateTextureHandlesCached(
-                        info, desc.handle_program, cbuf_address, read_u32, storage_base, desc.count,
+                        info, desc.handle_program, cbuf_address, read_u32, storage_base_synced, desc.count,
                         [&](u32, u32 raw) { *handle_out++ = raw; });
                     ptr_idx += desc.count;
                     continue;
