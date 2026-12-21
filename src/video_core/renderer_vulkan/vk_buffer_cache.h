@@ -627,6 +627,16 @@ public:
 
     bool BindMultiRangeStorageBuffer(u64 key, bool is_written);
 
+    /// Copies what written multi-range bindings gathered back to their sources: called after the
+    /// dispatch that wrote them is recorded.
+    void FlushMultiRangeScatter();
+
+    /// Lets the next written multi-range binding be gathered and scattered back (a native pool past
+    /// a mapping gap, bound for a dispatch).
+    void AllowMultiRangeScatter(bool allow) noexcept {
+        multi_range_scatter_allowed = allow;
+    }
+
     void InvalidateMultiRange(u64 key) {
         multi_range_buffers.Invalidate(key);
     }
@@ -751,6 +761,15 @@ private:
     MultiRangeBufferCache multi_range_buffers;
     boost::container::small_vector<MultiRangeSource, 16> multi_range_sources;
     VkDeviceSize multi_range_total{};
+    struct MultiRangeScatter {
+        VkBuffer gathered;
+        VkBuffer source;
+        u64 gathered_offset;
+        u64 source_offset;
+        u64 size;
+    };
+    std::vector<MultiRangeScatter> multi_range_scatter;
+    bool multi_range_scatter_allowed{};
 
     StreamUniformRef last_stream_uniform{};
 

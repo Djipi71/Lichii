@@ -64,6 +64,27 @@ inline thread_local u64 g_watch_compute_hash = 0;
 inline thread_local u32 g_watch_compute_slot = 0;
 inline thread_local u64 g_watch_compute_program = 0;
 
+/// Compute shaders that write a native pool past a mapping gap that cannot be bound sparse: the
+/// pool is gathered into one buffer and scattered back after the dispatch, which only the lent
+/// dispatch path does. Their dispatches are lent from the first one that needed it on.
+inline std::atomic<bool> g_any_scatter_shader{false};
+inline std::mutex g_scatter_shaders_mutex;
+inline std::unordered_set<u64> g_scatter_shaders;
+
+inline void NoteScatterShader(u64 shader_hash) {
+    std::scoped_lock lock{g_scatter_shaders_mutex};
+    g_scatter_shaders.insert(shader_hash);
+    g_any_scatter_shader.store(true, std::memory_order_release);
+}
+
+[[nodiscard]] inline bool IsScatterShader(u64 shader_hash) {
+    if (!g_any_scatter_shader.load(std::memory_order_acquire)) {
+        return false;
+    }
+    std::scoped_lock lock{g_scatter_shaders_mutex};
+    return g_scatter_shaders.contains(shader_hash);
+}
+
 
 using BufferId = Common::SlotId;
 
@@ -483,6 +504,14 @@ public:
     /// of the pages written since that the guest reads after each write go right behind it
     /// (RecordEarlyDownloads). Those the host GPU has run land in guest memory.
     void NoteWorkRecorded(bool dispatch);
+
+    /// Copies the native pools the last dispatch wrote through a gathered buffer back to where
+    /// they belong: called right after the dispatch is recorded.
+    void FlushStorageScatter() {
+        if constexpr (requires { runtime.FlushMultiRangeScatter(); }) {
+            runtime.FlushMultiRangeScatter();
+        }
+    }
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 

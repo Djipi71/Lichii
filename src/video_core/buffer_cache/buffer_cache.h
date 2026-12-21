@@ -4407,8 +4407,14 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
             ((channel_state->native_compute_storage_buffers >> index) & 1) != 0;
         const u64 write_mark_limit =
             native ? u64{channel_state->compute_storage_write_marks[index]} : ~u64{0};
+        if constexpr (requires { runtime.AllowMultiRangeScatter(bool{}); }) {
+            runtime.AllowMultiRangeScatter(binding.sparse_size != 0);
+        }
         const bool multi_range =
             BindMultiRangeStorage(binding, is_written, compute_segments, write_mark_limit);
+        if constexpr (requires { runtime.AllowMultiRangeScatter(bool{}); }) {
+            runtime.AllowMultiRangeScatter(false);
+        }
         if (binding.sparse_size != 0) {
             static std::atomic<u32> bound{}, fell_back{};
             auto& count = multi_range ? bound : fell_back;

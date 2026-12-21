@@ -3862,6 +3862,11 @@ bool RasterizerVulkan::TryUnlendDispatch() {
     if (!pipeline->CanUnlend()) {
         return lend(Lent::NotBuilt);
     }
+    // A shader writing a native pool past a mapping gap that the host cannot bind sparse: its
+    // pool is gathered and scattered back around the dispatch, which runs lent.
+    if (VideoCommon::IsScatterShader(pipeline->ShaderHash())) {
+        return lend(Lent::Hook);
+    }
     // Monster Hunter Stories 3's copy kernel binds the pointers of its first 16 records only:
     // a dispatch of more is split into parts (SplitRecordDispatch), which runs lent. Unlent, the
     // copies of its records past the 16th were lost (the character editor's texture tables).
@@ -4166,6 +4171,8 @@ void RasterizerVulkan::DispatchCompute() {
     std::optional<ByteAddressedShadow> byte_addressed_shadow;
     buffer_cache.Nx2CollectListCopies(true);
     SCOPE_EXIT {
+        // Native pools past a mapping gap the dispatch wrote through a gathered buffer.
+        buffer_cache.FlushStorageScatter();
         buffer_cache.Nx2CollectListCopies(false);
         if (byte_addressed_shadow) {
             texture_cache_runtime.RetireByteAddressedShadow(*byte_addressed_shadow);

@@ -1352,19 +1352,29 @@ bool BufferCacheRuntime::BindMultiRangeStorageBuffer(u64 key, bool is_written) {
         }
         return false;
     }
-    if (is_written && !ref.sparse) {
+    const bool scatter = is_written && !ref.sparse;
+    if (scatter && !multi_range_scatter_allowed) {
+        return false;
+    }
+    if (scatter) {
         // Debug: why a written range past a mapping gap could not be bound sparse.
         static std::atomic<u32> logged{};
         if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
             std::string why = multi_range_buffers.WhyNotSparse(multi_range_sources);
             LOG_INFO(Render_Vulkan, "Written multi-range binding of {:#x} bytes in {} sources not "
-                                    "bound sparse: {}",
+                                    "bound sparse: {}; {}",
                      multi_range_total, multi_range_sources.size(),
-                     why.empty() ? std::string{"sparse buffer creation failed"} : why);
+                     why.empty() ? std::string{"sparse buffer creation failed"} : why,
+                     BufferArena::Collecting() ? "unlent, its shader is lent from now on"
+                                               : "gathered and scattered back");
         }
-        return false;
+        if (BufferArena::Collecting()) {
+            // Unlent: GPURender records the dispatch later, past where a scatter could follow it.
+            VideoCommon::NoteScatterShader(VideoCommon::g_watch_compute_hash);
+            return false;
+        }
     }
-    if (ref.needs_gather) {
+    if (ref.needs_gather || scatter) {
         PreCopyBarrier();
         VkDeviceSize dst_offset = 0;
         for (const MultiRangeSource& source : multi_range_sources) {
@@ -1380,7 +1390,37 @@ bool BufferCacheRuntime::BindMultiRangeStorageBuffer(u64 key, bool is_written) {
         multi_range_buffers.MarkGathered(key);
     }
     guest_descriptor_queue->AddBuffer(ref.handle, ref.address, 0, ref.size);
+    if (scatter) {
+        u64 gathered_offset = 0;
+        for (const MultiRangeSource& source : multi_range_sources) {
+            multi_range_scatter.push_back(MultiRangeScatter{
+                .gathered = ref.handle,
+                .source = source.handle,
+                .gathered_offset = gathered_offset,
+                .source_offset = source.offset,
+                .size = source.size,
+            });
+            gathered_offset += source.size;
+        }
+    }
     return true;
+}
+
+void BufferCacheRuntime::FlushMultiRangeScatter() {
+    if (multi_range_scatter.empty()) {
+        return;
+    }
+    PreCopyBarrier();
+    for (const MultiRangeScatter& part : multi_range_scatter) {
+        const std::array<VideoCommon::BufferCopy, 1> copy{VideoCommon::BufferCopy{
+            .src_offset = part.gathered_offset,
+            .dst_offset = part.source_offset,
+            .size = size_t(part.size),
+        }};
+        CopyBuffer(part.source, part.gathered, copy, false);
+    }
+    PostCopyBarrier();
+    multi_range_scatter.clear();
 }
 
 void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat index_format,
