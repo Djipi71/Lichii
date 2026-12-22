@@ -1432,6 +1432,24 @@ void BufferCache<P>::FinishReport(DAddr device_addr, u64 size) {
     if (it != pending_reports.end()) {
         pending_reports.erase(it);
     }
+    // The query cache wrote the report into guest memory, not into the buffers. Where a buffer
+    // the GPU wrote covers it (Lies of P binds an 8 MiB storage range over its timestamp reports),
+    // the buffer's copy of those bytes is stale: a later download wrote it back over the report,
+    // and the game waited forever for a begin timestamp that read as zero. The report's bytes are
+    // the CPU's now: take them out of the GPU-written ranges and upload them into the buffer.
+    static const bool claim = [] {
+        const char* value = std::getenv("EDEN_NX2_REPORT_CLAIM");
+        return value == nullptr || value[0] != '0';
+    }();
+    if (claim) {
+        // A download recorded before the report landed, or one of a buffer the GPU marks written
+        // again over the report at every draw, still carries the old bytes: its write-back skips
+        // the report's (WriteDownloadedMemory).
+        landed_reports.Add(device_addr, size);
+        if (gpu_modified_ranges.Intersects(device_addr, size)) {
+            WriteMemory(device_addr, size, true, true, false);
+        }
+    }
 }
 
 template <class P>
@@ -2901,7 +2919,8 @@ void BufferCache<P>::WriteDownloadedMemory(const Common::RangeSet<DAddr>& cpu_wr
     if (!early_landed.empty()) {
         ForgetEarlyLanded(device_addr, size);
     }
-    if (!cpu_written.Intersects(device_addr, size)) {
+    const bool over_reports = landed_reports.Intersects(device_addr, size);
+    if (!over_reports && !cpu_written.Intersects(device_addr, size)) {
         device_memory.WriteBlockUnsafe(device_addr, data, size);
         return;
     }
@@ -2910,6 +2929,11 @@ void BufferCache<P>::WriteDownloadedMemory(const Common::RangeSet<DAddr>& cpu_wr
     cpu_written.ForEachInRange(device_addr, size, [&parts](DAddr start, DAddr end) {
         parts.Subtract(start, end - start);
     });
+    if (over_reports) {
+        landed_reports.ForEachInRange(device_addr, size, [&parts](DAddr start, DAddr end) {
+            parts.Subtract(start, end - start);
+        });
+    }
     parts.ForEach([&](DAddr start, DAddr end) {
         device_memory.WriteBlockUnsafe(start, data + (start - device_addr), end - start);
     });

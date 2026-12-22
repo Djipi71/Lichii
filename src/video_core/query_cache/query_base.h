@@ -25,6 +25,8 @@ public:
     DAddr guest_address{};
     QueryFlagBits flags{};
     u64 value{};
+    /// The GPU clock when the game asked for the report (timestamped reports).
+    u64 request_ticks{};
 
 protected:
     // Default constructor

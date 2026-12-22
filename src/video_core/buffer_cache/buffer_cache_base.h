@@ -703,6 +703,9 @@ public:
     template <typename Ranges>
     void ClaimCpuWrites(const Ranges& ranges);
 
+    /// Query reports the query cache wrote into guest memory: download write-backs leave them.
+    Common::RangeSet<DAddr> landed_reports;
+
     /// Whether WriteMemory uploads a write on a page holding GPU-written data into its buffer
     /// (Switch 2 titles, a buffer registered there) instead of downloading the page first.
     [[nodiscard]] bool InlinesPageWrite(DAddr device_addr, u64 size);

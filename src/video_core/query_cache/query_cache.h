@@ -324,6 +324,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         streamer->ForgetPendingSync(new_query_id);
     }
     auto* query = streamer->GetQuery(new_query_id);
+    query->request_ticks = has_timestamp ? impl->gpu.GetTicks() : 0;
     if (is_fence) {
         query->flags |= QueryFlagBits::IsFence;
     }
@@ -423,7 +424,18 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             std::memcpy(&guest, op_pointer, sizeof(guest));
             shadow.Set(op_cpu_addr, static_cast<u32>(query_base->value), guest);
         } else if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
-            u64 timestamp = impl->gpu.GetTicks();
+            // The clock when the report lands on the host counts the emulator's queueing and the
+            // host GPU's latency: two reports around a frame's GPU work read tens of milliseconds
+            // apart. Lies of P (Unreal) measures its GPU time this way for dynamic resolution, and
+            // pinned its render at the 50% minimum (776x437 upscaled to the screen): a blurry,
+            // flickering image. The clock when the game asked for the report measures the work as
+            // the guest submitted it. EDEN_NX2_GPU_TIME_AT_LAND=1 restores the land time.
+            static const bool at_land = [] {
+                const char* value = std::getenv("EDEN_NX2_GPU_TIME_AT_LAND");
+                return value != nullptr && value[0] == '1';
+            }();
+            u64 timestamp = !at_land && query_base->request_ticks != 0 ? query_base->request_ticks
+                                                                       : impl->gpu.GetTicks();
             if (op_pointer_timestamp != nullptr) {
                 std::memcpy(op_pointer_timestamp, &timestamp, sizeof(timestamp));
             }
@@ -431,6 +443,11 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         } else {
             u32 value = static_cast<u32>(query_base->value);
             std::memcpy(op_pointer, &value, sizeof(value));
+        }
+        if (op_pointer != nullptr && !op.noted) {
+            // The buffers covering the report must not write their stale copy back over it
+            // (BufferCache::FinishReport). Noted reports get there from SCOPE_EXIT.
+            impl->rasterizer.FinishReport(op_cpu_addr, op_report_size);
         }
         if (!op_mirrored && op_counter_type == QueryType::Payload) {
             shadow.NoteDirectRelease(op_cpu_addr, op_addr);
