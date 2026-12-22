@@ -84,3 +84,23 @@ TEST_CASE("Ampere bindless uniform constant loads take the handle pair from bits
     REQUIRE(has(0x3828000000000000ULL, 246, 226));
     REQUIRE_FALSE(has(0x3848000000000000ULL, 247, 217));
 }
+
+TEST_CASE("Ampere surface stores with a uniform handle lower to bindless SUST",
+          "[video_core][ampere]") {
+    using Shader::Ampere::Instruction;
+    using Shader::Ampere::LowerToMaxwell;
+    const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
+    // SUST.P.1D R92 at R2, all four channels, handle in UR6 (bit 91).
+    const Instruction store{{0x02007f9b, 0x2000065c, 0x08100f00, 0x0011e200}};
+    const auto lowered = LowerToMaxwell(std::array{store, exit});
+    REQUIRE(static_cast<bool>(lowered));
+    // Maxwell SUST: data R92, coordinate R2, mask 0xf, dimension 1, handle UR6 (R222) at bit 39.
+    const u64 expected = 0xeb20000000000000ULL | 92 | (u64{2} << 8) | (u64{0xf} << 20) |
+                         (u64{1} << 33) | (u64{222} << 39);
+    REQUIRE(std::ranges::any_of(lowered.instructions, [&](u64 word) {
+        return (word & ~(u64{0xf} << 16)) == expected;
+    }));
+    auto other = store;
+    other.words[2] &= ~0x08000000U; // Without bit 91 the handle is not a uniform register.
+    REQUIRE_FALSE(static_cast<bool>(LowerToMaxwell(std::array{other, exit})));
+}
