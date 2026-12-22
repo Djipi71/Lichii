@@ -35,6 +35,8 @@ struct CbufBinding {
 /// material tables with a compute kernel): guest memory then reads zero, every draw samples the
 /// default texture, and the characters show no color. The rasterizer downloads the pages the host
 /// GPU wrote once a frame (DownloadHandlePages), so the next frame's handles see the tables.
+/// Words read through a 64-bit pointer (HandleOp::Global) count too: the same game reads its
+/// material texture indices through pointers into a GPU-written heap.
 class HandleReadPages {
 public:
     static void Note(GPUVAddr address) {
@@ -168,6 +170,7 @@ u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_mem
                },
                element,
                [&](u64 address) -> u32 {
+                   HandleReadPages::Note(address);
                    return address != 0 ? gpu_memory.template Read<u32>(address) : 0U;
                })
         .value_or(0U);
@@ -223,6 +226,7 @@ void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_m
                Shader::EvaluateHandleProgram(info.handle_programs[program], read_cbuf,
                                              read_storage, element,
                                              [&](u64 address) -> u32 {
+                                                 HandleReadPages::Note(address);
                                                  return address != 0
                                                             ? gpu_memory.template Read<u32>(address)
                                                             : 0U;
@@ -247,7 +251,10 @@ u32 EvaluateTextureHandleCached(const Shader::Info& info, u32 program, CbufAddre
                    return base != 0 ? read_u32(base + offset) : 0U;
                },
                element,
-               [&](u64 address) -> u32 { return address != 0 ? read_u32(address) : 0U; })
+               [&](u64 address) -> u32 {
+                   HandleReadPages::Note(address);
+                   return address != 0 ? read_u32(address) : 0U;
+               })
         .value_or(0U);
 }
 
@@ -292,7 +299,10 @@ void EvaluateTextureHandlesCached(const Shader::Info& info, u32 program, CbufAdd
         output(element,
                Shader::EvaluateHandleProgram(
                    info.handle_programs[program], read_cbuf, read_storage, element,
-                   [&](u64 address) -> u32 { return address != 0 ? read_u32(address) : 0U; })
+                   [&](u64 address) -> u32 {
+                       HandleReadPages::Note(address);
+                       return address != 0 ? read_u32(address) : 0U;
+                   })
                    .value_or(0U));
     }
 }
