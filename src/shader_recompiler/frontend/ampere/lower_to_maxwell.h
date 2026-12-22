@@ -1352,9 +1352,12 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 target = uniform_register(uniform_dest);
             const u32 index_target = opcode == 0xabb ? uniform_register(index_reg) : 255U;
             if (opcode == 0xab9 && insn.Bits(91, 1)) { // ULDC URd, cx[URa][offset]
+                // URa is in bits 24-29, as LDC's: bits 32-37 are zero, and reading the pair
+                // there took UR0:UR1, which these programs never write (Monster Hunter Stories
+                // 3's material constants read as 0: default textures on every character).
                 if (target == ~0U || target == 255 || (width != 4 && width != 5) ||
                     (width == 5 && ((uniform_dest & 1) || uniform_register(uniform_dest + 1) != target + 1)) ||
-                    (insn.words[2] & ~0xe00U) != 0x08000000U || !bindless_cbuf())
+                    (insn.words[2] & ~0xe00U) != 0x08000000U || !bindless_cbuf(24))
                     return fail(index, "native bindless uniform constant load mode");
                 bindless_cbuf_load(target, width);
                 break;
