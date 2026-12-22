@@ -3,6 +3,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <unordered_map>
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -313,7 +314,30 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
         copy_info.length_x = regs.line_length_in;
         copy_info.length_y = regs.line_count;
         auto& accelerate = rasterizer->AccessAccelerateDMA();
-        if (accelerate.ImageToBuffer(copy_info, src_operand, dst_operand)) {
+        // The copy lands in guest memory only when its asynchronous download is committed. A copy
+        // the game makes once (Lies of P's sky light, read by the CPU right after the load) could
+        // be read before, or never: the scene came out white or red. Rare destinations are copied
+        // into the buffer and written back at once; the per-frame ones keep the asynchronous path.
+        static const bool flush_rare = [] {
+            const char* value = std::getenv("EDEN_NX2_DMA_READBACK_FLUSH");
+            return value == nullptr || value[0] != '0';
+        }();
+        bool rare = false;
+        if (flush_rare) {
+            static std::unordered_map<GPUVAddr, u32> seen;
+            u32& count = seen[regs.offset_out];
+            rare = count < 8;
+            count += rare ? 1 : 0;
+        }
+        accelerate.sync_next_download = rare;
+        const bool accelerated = accelerate.ImageToBuffer(copy_info, src_operand, dst_operand);
+        accelerate.sync_next_download = false;
+        if (accelerated) {
+            if (rare) {
+                if (const auto device = memory_manager.GpuToCpuAddress(regs.offset_out)) {
+                    rasterizer->FlushRegion(*device, u64{regs.pitch_out} * regs.line_count);
+                }
+            }
             return;
         }
     }

@@ -4459,7 +4459,15 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand,
             return NULL_IMAGE_ID;
         }
     }
-    if (!is_upload && !image.info.dma_downloaded) {
+    // The first download of an image used to take the slow path (a full sync through guest
+    // memory). With the split, the image's GPU contents may not be in guest memory yet when that
+    // path reads it: Lies of P's sky light, read back once at each load, came out as garbage and
+    // lit the whole scene white. The image is GPU-modified here, so copy from it directly.
+    static const bool first_download_full_sync = [] {
+        const char* value = std::getenv("EDEN_NX2_DMA_FIRST_FULL_SYNC");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (first_download_full_sync && !is_upload && !image.info.dma_downloaded) {
         // Force a full sync.
         image.info.dma_downloaded = true;
         return NULL_IMAGE_ID;
@@ -4663,6 +4671,19 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
                                               GPUVAddr address, size_t size,
                                               std::optional<bool> stencil_low_override) {
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
+        if (dma_download_sync) {
+            std::array sync_buffers{buffer};
+            std::array<size_t, 1> sync_offsets{buffer_offset};
+            if constexpr (requires {
+                              image->DownloadMemory(sync_buffers, sync_offsets, copies,
+                                                    stencil_low_override);
+                          }) {
+                image->DownloadMemory(sync_buffers, sync_offsets, copies, stencil_low_override);
+            } else {
+                image->DownloadMemory(sync_buffers, sync_offsets, copies);
+            }
+            return;
+        }
         BufferDownload new_buffer_download{address, size};
         if (copies.size() == 1) {
             const auto& copy = copies.front();

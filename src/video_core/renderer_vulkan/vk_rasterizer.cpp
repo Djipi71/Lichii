@@ -7275,6 +7275,15 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
 bool AccelerateDMA::ImageToBuffer(const Tegra::DMA::ImageCopy& copy_info,
                                   const Tegra::DMA::ImageOperand& image_operand,
                                   const Tegra::DMA::BufferOperand& buffer_operand) {
+    // MaxwellDMA asks for a synchronous readback (rare destinations): the copy only fills the
+    // buffer, marked GPU-written, and the caller's FlushRegion downloads it into guest memory.
+    if (sync_next_download) {
+        sync_next_download = false;
+        texture_cache.dma_download_sync = true;
+        const bool done = DmaBufferImageCopy<false>(copy_info, buffer_operand, image_operand);
+        texture_cache.dma_download_sync = false;
+        return done;
+    }
     return DmaBufferImageCopy<false>(copy_info, buffer_operand, image_operand);
 }
 

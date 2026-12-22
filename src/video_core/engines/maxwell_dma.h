@@ -94,6 +94,9 @@ namespace Tegra::Engines {
 
 class AccelerateDMAInterface {
 public:
+    /// The next ImageToBuffer fills the buffer only, for the caller to flush at once.
+    bool sync_next_download = false;
+
     /// Write the value to the register identified by method.
     virtual bool BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount) = 0;
 

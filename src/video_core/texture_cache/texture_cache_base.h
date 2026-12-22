@@ -1155,6 +1155,13 @@ private:
     /// set first_written_frame, not blits, copies or DMA.
     bool drawing_render_targets = false;
     bool is_rescaling = false;
+
+public:
+    /// MaxwellDMA: the next image-to-buffer copy only fills the buffer (no asynchronous
+    /// download into guest memory); the caller flushes the buffer itself.
+    bool dma_download_sync = false;
+
+private:
     /// The bound depth target is wider than tall by padding only (see FindDepthBuffer).
     bool depth_target_padded = false;
     RenderTargetClip render_target_clip;
