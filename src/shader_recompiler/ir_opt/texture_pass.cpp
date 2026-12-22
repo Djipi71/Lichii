@@ -3,6 +3,7 @@
 
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <queue>
@@ -1978,6 +1979,23 @@ TextureType ResolvedTextureType(Environment& env, const TextureInst& texture_ins
         if (type == TextureType::Color1D &&
             ReadTextureTypeCached(env, cbuf) == TextureType::Buffer) {
             return TextureType::Buffer;
+        }
+        // A handle computed at dispatch time has no descriptor to read here (ReadTextureTypeCached
+        // assumes 2D). An integer 1D fetch through one reads a texel buffer: Unreal's tiled passes
+        // (Lies of P's subsurface scattering) fetch their tile count and tile list this way from
+        // buffers compute just wrote; read as a 1D image they were zero, so the skin was never
+        // blurred and faces went black. EDEN_NX2_DYNAMIC_1D_FETCH_AS_BUFFER=0 keeps them 1D.
+        // Compute only: in graphics stages it darkened Lies of P's lit surfaces (a door beside a
+        // wall lamp), so a 1D read there stays 1D until the cause is known.
+        if (type == TextureType::Color1D && cbuf.handle_program != ~0U &&
+            env.ShaderStage() == Stage::Compute) {
+            static const bool as_buffer = [] {
+                const char* value = std::getenv("EDEN_NX2_DYNAMIC_1D_FETCH_AS_BUFFER");
+                return value == nullptr || value[0] != '0';
+            }();
+            if (as_buffer) {
+                return TextureType::Buffer;
+            }
         }
         return type;
     default:
