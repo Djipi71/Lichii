@@ -594,6 +594,18 @@ bool FrameDump::RecordSampled(const Sampled& texture, u32 index, std::string nam
         }
         sampled_bytes += level_bytes[i];
         recorded = true;
+        // Every layer of the finest recorded level, so a cube shadow map shows all six faces.
+        if (i == first && image.info.type != VideoCommon::ImageType::e3D) {
+            const s32 layers = std::min(view.range.extent.layers, 6);
+            for (s32 layer = 1; layer < layers; ++layer) {
+                Target face = levels[i];
+                face.layer = view.range.base.layer + layer;
+                if (!Record(face, fmt::format("{}_l{}_a{}", name, face.level, layer), tags)) {
+                    break;
+                }
+                sampled_bytes += level_bytes[i];
+            }
+        }
     }
     return recorded;
 }
