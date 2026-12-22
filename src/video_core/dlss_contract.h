@@ -12,7 +12,9 @@ namespace VideoCommon::DlssContract {
 constexpr bool ValidColorFormats(VideoCore::Surface::PixelFormat input,
                                   VideoCore::Surface::PixelFormat output, bool use_history) {
     using VideoCore::Surface::PixelFormat;
+    // Lies of P anti-aliases its B10G11R11 colour at full size into an RGBA16F target, with history.
     return (input == PixelFormat::B10G11R11_FLOAT && output == input) ||
+           (input == PixelFormat::B10G11R11_FLOAT && output == PixelFormat::R16G16B16A16_FLOAT) ||
            (!use_history &&
             (input == PixelFormat::A8B8G8R8_SRGB || input == PixelFormat::B10G11R11_FLOAT) &&
             output == PixelFormat::R16G16B16A16_FLOAT);

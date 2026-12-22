@@ -345,6 +345,7 @@ private:
         bool spatial_only{};
         bool render_region{};
         bool adjacent_handles{};
+        bool same_size{};
         bool output_pass{};
         u32 rejected{};
         u32 clean_evaluations{};

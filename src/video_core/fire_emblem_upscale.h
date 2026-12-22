@@ -30,6 +30,11 @@ constexpr u64 DuskbloodsOutputProgramKey = 0x50e47e31c31fc1f8ULL;
 // colour at OutputColorInputOffset, with depth and motion vectors in the next two texture
 // handles, and the jitter at FastFusionJitterOffset (the previous frame's is 8 bytes before it).
 constexpr u64 FastFusionProgramId = 0x040041E0212AE000ULL;
+// Lies of P: the Fire Emblem network layout, with depth at 0x288 and a full resolution RGBA16F
+// output the size of its input (native anti-aliasing, no upscale).
+constexpr u64 LiesOfPProgramId = 0x0400F0E024D46000ULL;
+constexpr u64 LiesOfPPrepassProgramKey = 0x5d05998465fe5495ULL;
+constexpr u64 LiesOfPOutputProgramKey = 0x7f0f03c0529ca569ULL;
 constexpr u64 FastFusionPrepassProgramKey = 0x7a06618494a29bcdULL;
 constexpr u64 FastFusionOutputProgramKey = 0xd4ae33b8c2daa40dULL;
 constexpr u32 FastFusionJitterOffset = 0x388;
@@ -54,6 +59,8 @@ struct Passes {
     /// The prepass's colour is at OutputColorInputOffset, with depth and motion vectors in the
     /// texture handles after it (Fast Fusion).
     bool adjacent_handles = false;
+    /// The output is RGBA16F the size of the input (Lies of P), depth at 0x288.
+    bool same_size = false;
 
     /// Match either captured prepass; a zero alternate key means no alternate is configured.
     constexpr bool IsPrepass(u64 key) const {
@@ -75,6 +82,10 @@ constexpr std::optional<Passes> CapturedPasses(u64 program_id) {
     }
     if (program_id == FastFusionProgramId) {
         return Passes{FastFusionPrepassProgramKey, FastFusionOutputProgramKey, false, false, 0,
+                      true};
+    }
+    if (program_id == LiesOfPProgramId) {
+        return Passes{LiesOfPPrepassProgramKey, LiesOfPOutputProgramKey, false, false, 0, false,
                       true};
     }
     return std::nullopt;
@@ -149,8 +160,15 @@ inline bool ValidInput(const Tegra::Texture::TICEntry& input, bool spatial_only 
 }
 
 inline bool ValidPair(const Tegra::Texture::TICEntry& input,
-                      const Tegra::Texture::TICEntry& output, bool spatial_only = false) {
+                      const Tegra::Texture::TICEntry& output, bool spatial_only = false,
+                      bool same_size = false) {
     using namespace Tegra::Texture;
+    if (same_size) {
+        return PlainImage(input) && input.format == TextureFormat::B10G11R11 &&
+               StarFoxColor(output, TextureFormat::R16G16B16A16, ComponentType::FLOAT, false) &&
+               input.Address() != output.Address() && input.Width() == output.Width() &&
+               input.Height() == output.Height();
+    }
     if (spatial_only) {
         return ValidInput(input, true) &&
                StarFoxColor(output, TextureFormat::R16G16B16A16, ComponentType::FLOAT, false) &&

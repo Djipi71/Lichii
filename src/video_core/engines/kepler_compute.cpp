@@ -923,6 +923,7 @@ bool KeplerCompute::ProcessGameDlss(u64 program_id, u64 native_key) {
         dlss_chain.spatial_only = passes->spatial_only;
         dlss_chain.render_region = passes->render_region;
         dlss_chain.adjacent_handles = passes->adjacent_handles;
+        dlss_chain.same_size = passes->same_size;
         CaptureFireEmblemJitter();
         dlss_chain.active = true;
         dlss_chain.rejected = 0;
@@ -1549,7 +1550,7 @@ void KeplerCompute::RememberDlssMotionVectors() {
         return;
     dlss_motion_vectors = *motion;
     dlss_motion_color = color->Address();
-    const u32 depth_offset = dlss_chain.render_region ? 0x288 : 0x298;
+    const u32 depth_offset = dlss_chain.render_region || dlss_chain.same_size ? 0x288 : 0x298;
     const auto depth = dlss_chain.adjacent_handles     ? entry(color_index + 1)
                        : cbuf.size.Value() >= 0x29c ? image(depth_offset)
                                                     : std::nullopt;
@@ -1893,9 +1894,10 @@ bool KeplerCompute::TryFireEmblemUpscale(bool allow_history) {
         return option && std::string_view{option} == "spatial";
     }();
     const size_t game_index = dlss_chain.spatial_only ? 1 : dlss_chain.adjacent_handles ? 2 : 0;
-    const char* const game = dlss_chain.spatial_only ? "Star Fox"
+    const char* const game = dlss_chain.spatial_only       ? "Star Fox"
                              : dlss_chain.adjacent_handles ? "Fast Fusion"
-                                                      : "Fire Emblem";
+                             : dlss_chain.same_size        ? "Lies of P"
+                                                           : "Fire Emblem";
     const auto jitter = fe_upscale_jitter.Take();
     const auto motion = std::exchange(dlss_motion_vectors, std::nullopt);
     const auto depth = std::exchange(dlss_depth, std::nullopt);
@@ -1931,7 +1933,8 @@ bool KeplerCompute::TryFireEmblemUpscale(bool allow_history) {
     if (dlss_chain.render_region) {
         return ScaleDlssRenderRegion(address, input, output, jitter, motion, depth);
     }
-    if (!input || !output || !ValidPair(*input, *output, dlss_chain.spatial_only) ||
+    if (!input || !output ||
+        !ValidPair(*input, *output, dlss_chain.spatial_only, dlss_chain.same_size) ||
         jitter->color != input->Address() || jitter->width != input->Width() ||
         jitter->height != input->Height()) {
         return false;
@@ -1944,14 +1947,24 @@ bool KeplerCompute::TryFireEmblemUpscale(bool allow_history) {
         !dlss_chain.spatial_only || input->format == Texture::TextureFormat::B10G11R11
             ? Tegra::RenderTargetFormat::B10G11R11_FLOAT
             : Tegra::RenderTargetFormat::A8B8G8R8_SRGB;
-    const auto output_format = dlss_chain.spatial_only ? Tegra::RenderTargetFormat::R16G16B16A16_FLOAT
-                                                      : Tegra::RenderTargetFormat::B10G11R11_FLOAT;
+    const auto output_format = dlss_chain.spatial_only || dlss_chain.same_size
+                                   ? Tegra::RenderTargetFormat::R16G16B16A16_FLOAT
+                                   : Tegra::RenderTargetFormat::B10G11R11_FLOAT;
+    // Lies of P's motion vectors are in render pixels; the upscale takes them as a fraction of
+    // the render size (Fire Emblem's convention). Taken as fractions, a camera turn moved the
+    // history whole screens away and every moving frame dropped it: dithered fades and lit edges
+    // crawled while the camera moved.
+    const std::array<f32, 2> motion_scale =
+        dlss_chain.same_size
+            ? std::array{1.0f / static_cast<f32>(input->Width()),
+                         1.0f / static_cast<f32>(input->Height())}
+            : std::array{1.0f, 1.0f};
     const auto upscale = [&](bool history) {
         return rasterizer->AccelerateTemporalUpscale(
             UpscaleSurface(*input, input_format), UpscaleSurface(*output, output_format),
             history ? UpscaleSurface(*motion, Tegra::RenderTargetFormat::R16G16_FLOAT) : Fermi2D::Surface{},
             history && depth ? &*depth : nullptr, jitter->offset,
-            history ? std::array{1.0f, 1.0f} : std::array{0.0f, 0.0f}, history);
+            history ? motion_scale : std::array{0.0f, 0.0f}, history);
     };
     bool done = upscale(use_history);
     if (!done && use_history) {
